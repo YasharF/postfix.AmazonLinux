@@ -1,0 +1,13 @@
+# Postfix 3.10 for Amazon Linux 2023. One file per release series, so dnf
+# never moves a host onto a new series. See https://yasharf.github.io/postfix.AmazonLinux/
+[postfix-al2023-3.10]
+name=Postfix 3.10 for Amazon Linux 2023 (unofficial rebuild)
+baseurl=https://yasharf.github.io/postfix.AmazonLinux/al2023/3.10/$basearch/
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://yasharf.github.io/postfix.AmazonLinux/RPM-GPG-KEY-yasharf-al2023
+metadata_expire=6h
+# Amazon Linux's own repository is priority=10, and dnf compares priority
+# before version. At the default of 99 this one loses.
+priority=5

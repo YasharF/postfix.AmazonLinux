@@ -1,0 +1,61 @@
+name: Watch
+# Finds the Postfix builds policy.json calls for that are not published yet, and
+# hands them to Build. Also reports when Amazon Linux's release dates call for a
+# change to policy.json.
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Amazon Linux release dates
+        run: ./build/policy-check.sh | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # A manual run during a build would build the same release twice.
+      - name: Skip if a Build is already running
+        id: inflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow=build.yml \
+                --status=in_progress --json databaseId --jq 'length')
+          q=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow=build.yml \
+                --status=queued --json databaseId --jq 'length')
+          if [ "$((n + q))" -gt 0 ]; then
+            echo "a Build is already in flight; nothing to do"
+            echo "busy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "busy=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Find unpublished releases
+        id: scan
+        if: steps.inflight.outputs.busy == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POSTFIX_MIRRORS: ${{ vars.POSTFIX_MIRRORS }}
+        run: |
+          set -euo pipefail
+          [ -n "$POSTFIX_MIRRORS" ] || unset POSTFIX_MIRRORS
+          ./build/watch.sh > candidates.json
+          jq . candidates.json
+          n=$(jq length candidates.json)
+          echo "found=$([ "$n" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      # Build triggers on this workflow completing: a GITHUB_TOKEN run cannot
+      # dispatch another workflow directly.
+      - uses: actions/upload-artifact@v7
+        if: steps.scan.outputs.found == 'true'
+        with:
+          name: new-release
+          path: candidates.json

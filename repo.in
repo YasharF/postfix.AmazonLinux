@@ -1,0 +1,13 @@
+# @TITLE@ @SERIES@ for Amazon Linux @AL@. One file per release series, so dnf
+# never moves a host onto a new series. See @URL@/
+[@PKG@-@DISTRO@-@SERIES@]
+name=@TITLE@ @SERIES@ for Amazon Linux @AL@ (unofficial rebuild)
+baseurl=@URL@/@DISTRO@/@SERIES@/$basearch/
+enabled=1
+gpgcheck=1
+repo_gpgcheck=@REPO_GPGCHECK@
+gpgkey=@URL@/RPM-GPG-KEY-yasharf-@DISTRO@
+metadata_expire=6h
+# Amazon Linux's own repository is priority=10, and dnf compares priority
+# before version. At the default of 99 this one loses.
+priority=5

@@ -1,0 +1,98 @@
+name: Build
+# Builds Postfix RPMs, one job per distribution, release and architecture. A
+# failed job does not stop the others.
+
+on:
+  workflow_run:
+    workflows: [Watch]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      distro:
+        description: 'Distribution from policy.json, e.g. al2027'
+        required: true
+      version:
+        description: 'Postfix version, e.g. 3.11.8'
+        required: true
+      release:
+        description: 'RPM release, e.g. 2, or 2.1 to rebuild with a change of ours'
+        required: true
+      branch:
+        description: 'Fedora dist-git branch carrying the spec, e.g. rawhide or f44'
+        required: true
+        default: 'rawhide'
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  # A manual run names one release. A run from Watch carries only its run id,
+  # so the list comes from Watch's artifact; no artifact means nothing to do.
+  resolve:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    outputs:
+      candidates: ${{ steps.resolve.outputs.candidates }}
+      proceed: ${{ steps.resolve.outputs.proceed }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - if: github.event_name == 'workflow_run'
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: new-release
+          path: new-release
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - id: resolve
+        env:
+          DISTRO: ${{ inputs.distro }}
+          VERSION: ${{ inputs.version }}
+          RELEASE: ${{ inputs.release }}
+          BRANCH: ${{ inputs.branch }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = 'workflow_dispatch' ]; then
+            image=$(jq -r --arg d "$DISTRO" '.distros[$d].image // empty' policy.json)
+            [ -n "$image" ] || { echo "$DISTRO is not in policy.json"; exit 1; }
+            candidates=$(jq -c -n \
+              --arg distro "$DISTRO" --arg image "$image" --arg version "$VERSION" \
+              --arg release "$RELEASE" --arg branch "$BRANCH" \
+              --arg series "$(printf '%s' "$VERSION" | cut -d. -f1,2)" \
+              '[ {distro: $distro, image: $image, version: $version, release: $release, branch: $branch, series: $series} as $c
+                 | ({x86_64: "ubuntu-24.04", aarch64: "ubuntu-24.04-arm"} | to_entries[])
+                 | $c + {arch: .key, runner: .value} ]')
+          elif [ "${{ steps.download.outcome }}" = 'success' ]; then
+            candidates=$(jq -c . new-release/candidates.json)
+          else
+            echo "Watch did not leave a new release to build"
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "candidates=$candidates" >> "$GITHUB_OUTPUT"
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    if: needs.resolve.outputs.proceed == 'true'
+    name: build ${{ matrix.job.distro }} ${{ matrix.job.version }}-${{ matrix.job.release }} ${{ matrix.job.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.resolve.outputs.candidates) }}
+    runs-on: ${{ matrix.job.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          docker run --rm -v "$PWD:/w" -w /w '${{ matrix.job.image }}' \
+            ./build/build.sh '${{ matrix.job.version }}' '${{ matrix.job.release }}' '${{ matrix.job.branch }}'
+
+      # The name carries everything Verify and Publish need to place the RPMs.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rpms-${{ matrix.job.distro }}-${{ matrix.job.version }}-${{ matrix.job.release }}-${{ matrix.job.arch }}
+          path: out/RPMS/

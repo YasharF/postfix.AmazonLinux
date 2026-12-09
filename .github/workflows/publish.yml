@@ -1,0 +1,304 @@
+name: Publish
+# Adds verified RPMs to the dnf repositories on gh-pages, one distribution at a
+# time, and installs from the live site afterwards. A distribution that fails
+# anywhere is left out or rolled back; the others still publish.
+#
+# Layout: <distro>/<series>/<arch>/, plus one <package>-<distro>-<series>.repo
+# per series and one RPM-GPG-KEY-yasharf-<distro> per distribution. Nothing is
+# ever removed, so older builds stay installable.
+#
+# Publish every RPM of a Build run by hand:
+#   gh workflow run Publish -f run_id=<Build run id>
+
+on:
+  workflow_run:
+    workflows: [Verify]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Build run ID whose RPMs to publish'
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+# gh-pages is one branch: two publishes must not interleave.
+concurrency: publish
+
+jobs:
+  # No marker from Verify means nothing verified.
+  resolve:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-24.04
+    outputs:
+      run_id: ${{ steps.resolve.outputs.run_id }}
+      builds: ${{ steps.resolve.outputs.builds }}
+      proceed: ${{ steps.resolve.outputs.proceed }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - if: github.event_name == 'workflow_run'
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: verified-build
+          path: verified-build
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - id: resolve
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = 'workflow_dispatch' ]; then
+            run_id='${{ inputs.run_id }}'
+            # Every release the run built, on every architecture.
+            builds=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts" \
+                       --jq '.artifacts[].name | select(startswith("rpms-")) | ltrimstr("rpms-")' \
+              | sed -E 's/-[^-]+$//' | sort -u \
+              | jq -R -s -c 'split("\n") | map(select(length > 0)
+                  | capture("^(?<distro>[^-]+)-(?<version>.+)-(?<release>[^-]+)$"))')
+          elif [ "${{ steps.download.outcome }}" = 'success' ]; then
+            run_id=$(jq -r .run_id verified-build/verified-build.json)
+            builds=$(jq -c .builds verified-build/verified-build.json)
+          else
+            echo "Verify did not leave a verified build to publish"
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s\n' "$builds" | jq .
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "builds=$builds" >> "$GITHUB_OUTPUT"
+          echo "proceed=$([ "$(printf '%s' "$builds" | jq length)" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: resolve
+    if: needs.resolve.outputs.proceed == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    outputs:
+      pushed: ${{ steps.push.outputs.pushed }}
+      commits: ${{ steps.add.outputs.commits }}
+      smoke: ${{ steps.add.outputs.smoke }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: src
+
+      # gh-pages is a store, not a build output: start from what is there.
+      - name: Check out the published repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads "$url" gh-pages >/dev/null; then
+            git clone -q --branch gh-pages --single-branch "$url" site
+          else
+            mkdir site
+            git -C site init -q -b gh-pages
+            git -C site remote add origin "$url"
+            touch site/.nojekyll
+            git -C site add .nojekyll
+            git -C site -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -q -m "Start the published repository"
+          fi
+
+      - name: Download the verified RPMs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.resolve.outputs.run_id }}
+          BUILDS: ${{ needs.resolve.outputs.builds }}
+        run: |
+          set -euo pipefail
+          pkg=$(jq -r .package src/policy.json)
+          names=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" \
+                    --jq '.artifacts[].name | select(startswith("rpms-"))')
+          for b in $(printf '%s' "$BUILDS" | jq -r '.[] | "\(.distro)/\(.version)/\(.release)"'); do
+            IFS=/ read -r distro version release <<<"$b"
+            series=$(printf '%s' "$version" | cut -d. -f1,2)
+            for arch in x86_64 aarch64; do
+              n=rpms-$distro-$version-$release-$arch
+              printf '%s\n' "$names" | grep -qx "$n" || continue
+              dir=incoming/$distro/$series/$arch
+              mkdir -p "$dir"
+              gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n "$n" -D "$dir"
+              echo "$n -> $dir ($(find "$dir" -name "$pkg-*.rpm" | wc -l) packages)"
+            done
+          done
+
+      # One distribution at a time, each committed on its own. A failure resets
+      # the checkout to before that distribution and moves on.
+      - name: Add the RPMs, sign, and install from the result
+        id: add
+        env:
+          AL2023_SIGNING_KEY: ${{ secrets.AL2023_SIGNING_KEY }}
+          AL2023_SIGNING_PASSPHRASE: ${{ secrets.AL2023_SIGNING_PASSPHRASE }}
+          AL2027_SIGNING_KEY: ${{ secrets.AL2027_SIGNING_KEY }}
+          AL2027_SIGNING_PASSPHRASE: ${{ secrets.AL2027_SIGNING_PASSPHRASE }}
+          RUN_ID: ${{ needs.resolve.outputs.run_id }}
+        run: |
+          set -uo pipefail
+          commits='{}'
+          : > smoke.jsonl
+          failed=''
+          for p in incoming/*/; do
+            [ -d "$p" ] || continue
+            d=$(basename "$p")
+            before=$(git -C site rev-parse HEAD)
+            echo "::group::$d"
+            if ./src/build/publish-distro.sh "$d" "incoming/$d" site "$RUN_ID" > "smoke-$d.jsonl"; then
+              after=$(git -C site rev-parse HEAD)
+              if [ "$after" != "$before" ]; then
+                commits=$(printf '%s' "$commits" | jq -c --arg d "$d" --arg c "$after" '. + {($d): $c}')
+                cat "smoke-$d.jsonl" >> smoke.jsonl
+              fi
+              echo "::endgroup::"
+            else
+              echo "::endgroup::"
+              echo "::error::publishing $d failed; it is left out of this publish"
+              failed="$failed $d"
+              git -C site reset -q --hard "$before"
+              git -C site clean -q -fdx
+            fi
+          done
+          echo "commits=$commits" >> "$GITHUB_OUTPUT"
+          echo "smoke=$(jq -s -c . smoke.jsonl)" >> "$GITHUB_OUTPUT"
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
+
+      - name: Publish
+        id: push
+        run: |
+          set -euo pipefail
+          if [ "$(git -C site rev-list --count '@{u}..HEAD' 2>/dev/null || git -C site rev-list --count HEAD)" -eq 0 ]; then
+            echo "nothing new to publish"
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+          else
+            git -C site push -q origin gh-pages
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Report distributions that failed
+        if: steps.add.outputs.failed != ''
+        run: |
+          echo "not published:${{ steps.add.outputs.failed }}"
+          exit 1
+
+  # The same install as the pre-upload check, but against the real address, so
+  # it also covers whether Pages accepted and is serving the upload.
+  smoke:
+    needs: publish
+    if: always() && needs.publish.outputs.pushed == 'true' && needs.publish.outputs.smoke != '[]'
+    name: smoke ${{ matrix.job.distro }} ${{ matrix.job.series }} ${{ matrix.job.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.publish.outputs.smoke) }}
+    runs-on: ${{ matrix.job.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Site address
+        id: site
+        run: |
+          owner=${GITHUB_REPOSITORY%%/*}
+          echo "url=https://${owner,,}.github.io/${GITHUB_REPOSITORY#*/}" >> "$GITHUB_OUTPUT"
+          echo "pkg=$(jq -r .package policy.json)" >> "$GITHUB_OUTPUT"
+
+      # Pages takes a while to deploy. Waiting for repomd.xml to exist is not
+      # enough: the old one is still there and still valid.
+      - name: Wait for Pages to serve the new release
+        env:
+          BASE: ${{ steps.site.outputs.url }}/${{ matrix.job.distro }}/${{ matrix.job.series }}/${{ matrix.job.arch }}
+          WANT: ${{ steps.site.outputs.pkg }}-${{ matrix.job.version }}.
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /tmp/repomd.xml "$BASE/repodata/repomd.xml"; then
+              href=$(sed -n 's|.*href="\(repodata/[^"]*primary\.xml\.gz\)".*|\1|p' /tmp/repomd.xml | head -1)
+              # Unpacked to a file, not piped into grep -q, which would close
+              # the pipe early and fail under pipefail.
+              if [ -n "$href" ] &&
+                 curl -fsS -o /tmp/primary.xml.gz "$BASE/$href" &&
+                 gzip -dcf /tmp/primary.xml.gz > /tmp/primary.xml &&
+                 grep -qF "href=\"$WANT" /tmp/primary.xml; then
+                echo "the site is serving $WANT"
+                exit 0
+              fi
+            fi
+            sleep 15
+          done
+          echo "the site never served $WANT"
+          exit 1
+
+      # Retried, because a failure here rolls the release back: a slow deploy
+      # must not be mistaken for a broken package.
+      - name: A consumer can install from it
+        env:
+          URL: ${{ steps.site.outputs.url }}
+          PKG: ${{ steps.site.outputs.pkg }}
+          DISTRO: ${{ matrix.job.distro }}
+          SERIES: ${{ matrix.job.series }}
+          VERSION: ${{ matrix.job.version }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if docker run --rm -v "$PWD:/w" -w /w -e URL -e PKG -e DISTRO -e SERIES -e VERSION \
+                 '${{ matrix.job.image }}' \
+                 bash -euc 'curl -fsSLo "/etc/yum.repos.d/$PKG-$DISTRO-$SERIES.repo" "$URL/$PKG-$DISTRO-$SERIES.repo" &&
+                            /w/verify/repo-install.sh "$DISTRO" "$SERIES" "$VERSION"'; then
+              exit 0
+            fi
+            echo "attempt $attempt failed"
+            sleep 60
+          done
+          echo "the published repository is not installable after 3 attempts"
+          exit 1
+
+      - name: Mark this distribution for rollback
+        if: failure()
+        run: touch rollback
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: rollback-${{ matrix.job.distro }}-${{ matrix.job.series }}-${{ matrix.job.arch }}
+          path: rollback
+
+  # Withdraw a distribution's release when the live site fails for it. Its
+  # commit is reverted, so the other distributions keep what they published.
+  rollback:
+    needs: [publish, smoke]
+    if: always() && needs.publish.outputs.pushed == 'true' && needs.smoke.result == 'failure'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Revert the failed distributions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMITS: ${{ needs.publish.outputs.commits }}
+        run: |
+          set -euo pipefail
+          distros=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+                      --jq '.artifacts[].name | select(startswith("rollback-")) | ltrimstr("rollback-")' \
+                    | cut -d- -f1 | sort -u)
+          [ -n "$distros" ] || { echo "smoke failed without naming a distribution; look at it by hand"; exit 1; }
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git clone -q --branch gh-pages --single-branch "$url" site
+          cd site
+          for d in $distros; do
+            c=$(printf '%s' "$COMMITS" | jq -r --arg d "$d" '.[$d] // empty')
+            [ -n "$c" ] || { echo "no publish commit recorded for $d"; exit 1; }
+            echo "reverting $d's publish, $c"
+            git -c user.name='github-actions[bot]' \
+                -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+                revert --no-edit "$c"
+          done
+          git push -q origin gh-pages
+          echo "rolled back:" $distros "; the next Watch run builds the release again"

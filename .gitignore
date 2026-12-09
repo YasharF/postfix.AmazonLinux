@@ -1,0 +1,11 @@
+# Build output: RPMs and build logs.
+/out/
+
+# Signing key material never belongs in the repository.
+*.asc
+!build/postfix-release-key.asc
+secret*
+*passphrase*
+
+__pycache__/
+*.pyc

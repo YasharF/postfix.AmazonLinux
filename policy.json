@@ -1,0 +1,23 @@
+{
+  "package": "postfix",
+  "title": "Postfix",
+  "series_count": 2,
+  "oldest_series": "3.10",
+  "exclude_series": [],
+  "distros": {
+    "al2023": {
+      "build": true,
+      "image": "public.ecr.aws/amazonlinux/amazonlinux:2023",
+      "eol_cycle": "2023",
+      "signer": "gpg",
+      "repo_gpgcheck": 1
+    },
+    "al2027": {
+      "build": true,
+      "image": "public.ecr.aws/amazonlinux/amazonlinux:2027",
+      "eol_cycle": "2027",
+      "signer": "sq",
+      "repo_gpgcheck": 0
+    }
+  }
+}

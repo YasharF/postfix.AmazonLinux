@@ -102,7 +102,10 @@ fi
 # scriptlet shows up only here.
 command -v sendmail mailq newaliases rmail
 
-# The queue tree comes from tmpfiles, which no container runs.
-systemd-tmpfiles --create /usr/lib/tmpfiles.d/postfix.conf
+# Newer Fedora specs ship the queue tree as a tmpfiles.d config, which no
+# container runs.
+if [ -e /usr/lib/tmpfiles.d/postfix.conf ]; then
+    systemd-tmpfiles --create /usr/lib/tmpfiles.d/postfix.conf
+fi
 postfix check
 echo "installed $got from $ID"

@@ -55,13 +55,16 @@ postconf -e "${settings[@]}"
 # config in a bare container.
 sed -i -E 's/^([a-z]+ +(inet|unix|fifo|pass) +[ny-]+ +[ny-]+ +)y( +)/\1n\3/' /etc/postfix/master.cf
 
-# The queue tree is not in the package. It comes from tmpfiles.d, which a
-# real host runs through systemd at install time and at boot. Nothing runs it
-# in a bare container, and postfix will not start without the tree.
+# Newer Fedora specs ship the queue tree as a tmpfiles.d config instead of in
+# the package. A real host runs it through systemd at install time and at
+# boot; nothing runs it in a bare container, and postfix will not start
+# without the tree.
 [ -d /var/spool/postfix ] \
     && echo "queue tree already present" \
     || echo "queue tree absent; creating it from the tmpfiles config"
-systemd-tmpfiles --create /usr/lib/tmpfiles.d/postfix.conf
+if [ -e /usr/lib/tmpfiles.d/postfix.conf ]; then
+    systemd-tmpfiles --create /usr/lib/tmpfiles.d/postfix.conf
+fi
 ls -la /var/spool/postfix
 
 postconf -n

@@ -47,7 +47,8 @@ TOP=$WORK/rpmbuild
 get() { curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "$@"; }
 
 # Not curl: the base image ships curl-minimal, and the two conflict.
-dnf -y install rpm-build 'dnf-command(builddep)' \
+# shadow-utils for useradd, which the AL2027 image lacks.
+dnf -y install rpm-build 'dnf-command(builddep)' shadow-utils \
     findutils tar gzip gcc make patch sed m4 util-linux diffutils chkconfig
 
 # The image ships gnupg2-minimal: it conflicts with gnupg2 and has no

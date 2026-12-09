@@ -179,8 +179,11 @@ jobs:
             echo "the distribution shipped $before; upgraded to $got"
             [ "$got" = "$want" ]
             [ "$(postconf -h mail_version)" = "$(rpm -q --qf "%{version}" postfix)" ]
-            # The queue tree comes from tmpfiles, which no container runs.
-            systemd-tmpfiles --create /usr/lib/tmpfiles.d/postfix.conf
+            # Newer Fedora specs ship the queue tree as a tmpfiles.d config,
+            # which no container runs.
+            if [ -e /usr/lib/tmpfiles.d/postfix.conf ]; then
+              systemd-tmpfiles --create /usr/lib/tmpfiles.d/postfix.conf
+            fi
             postfix check
           '
 

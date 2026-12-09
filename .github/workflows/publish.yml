@@ -219,14 +219,21 @@ jobs:
           WANT: ${{ steps.site.outputs.pkg }}-${{ matrix.job.version }}.
         run: |
           set -euo pipefail
+          command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
           for _ in $(seq 1 60); do
             if curl -fsS -o /tmp/repomd.xml "$BASE/repodata/repomd.xml"; then
-              href=$(sed -n 's|.*href="\(repodata/[^"]*primary\.xml\.gz\)".*|\1|p' /tmp/repomd.xml | head -1)
+              href=$(sed -n 's|.*href="\(repodata/[^"]*primary\.xml\.[a-z0-9]*\)".*|\1|p' /tmp/repomd.xml | head -1)
+              # createrepo_c compresses with gzip on AL2023 and zstd on AL2027.
+              case $href in
+                *.zst) unpack='zstd -dcq' ;;
+                *.xz)  unpack='xz -dc' ;;
+                *)     unpack='gzip -dcf' ;;
+              esac
               # Unpacked to a file, not piped into grep -q, which would close
               # the pipe early and fail under pipefail.
               if [ -n "$href" ] &&
-                 curl -fsS -o /tmp/primary.xml.gz "$BASE/$href" &&
-                 gzip -dcf /tmp/primary.xml.gz > /tmp/primary.xml &&
+                 curl -fsS -o /tmp/primary "$BASE/$href" &&
+                 $unpack /tmp/primary > /tmp/primary.xml &&
                  grep -qF "href=\"$WANT" /tmp/primary.xml; then
                 echo "the site is serving $WANT"
                 exit 0

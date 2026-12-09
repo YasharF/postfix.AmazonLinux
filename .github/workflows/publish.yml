@@ -98,9 +98,11 @@ jobs:
           if git ls-remote --exit-code --heads "$url" gh-pages >/dev/null; then
             git clone -q --branch gh-pages --single-branch "$url" site
           else
-            mkdir site
-            git -C site init -q -b gh-pages
-            git -C site remote add origin "$url"
+            # A clone, not git init, so the branch has the repository's own
+            # object format.
+            git clone -q --depth 1 "$url" site
+            git -C site checkout -q --orphan gh-pages
+            git -C site rm -rfq .
             touch site/.nojekyll
             git -C site add .nojekyll
             git -C site -c user.name='github-actions[bot]' \

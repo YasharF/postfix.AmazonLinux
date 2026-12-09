@@ -24,7 +24,6 @@ These are not workarounds, and stay: `--define "rhel 9"` and `--define "rhel 10"
 |---|---|
 | `build/fetch-sq.sh` | The whole file: fetches and unpacks Fedora's `sq` |
 | `build/sign.sh` | The marked block in the `sq)` case |
-| `build/new-al2027-key.sh` | The marked block, and the `rm -rf "$OUT/.sq"` line |
 | `README.md` | The paragraph about `sq` under *Signing keys* |
 
 **Remove when** `dnf list sequoia-sq` finds it on AL2027, in the core or SPAL repository, at a version that makes RFC 9580 keys with `--profile rfc9580 --cipher-suite mldsa65-ed25519`.
@@ -37,10 +36,9 @@ These are not workarounds, and stay: `--define "rhel 9"` and `--define "rhel 10"
    SQ=sq
    ```
    If it's in SPAL, `dnf -y install spal-release` first.
-2. In `build/new-al2027-key.sh`, replace the marked block with `SQ=${SQ:-sq}`, and delete the `rm -rf "$OUT/.sq"` line.
-3. Delete `build/fetch-sq.sh`.
-4. Update the README paragraph.
-5. Run Publish against a Build run, or wait for the next release, and check the AL2027 packages still verify.
+2. Delete `build/fetch-sq.sh`.
+3. Update the README paragraphs that mention it.
+4. Run Publish against a Build run, or wait for the next release, and check the AL2027 packages still verify.
 
 Keep this in the other repository too: [dovecot.AmazonLinux](https://github.com/YasharF/dovecot.AmazonLinux) has the same files.
 

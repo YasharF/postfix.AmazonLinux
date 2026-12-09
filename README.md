@@ -29,7 +29,7 @@ The first `dnf` command asks you to accept the signing key.
 | Release | Key | Packages checked (`gpgcheck`) | Repository metadata checked (`repo_gpgcheck`) |
 |---|---|---|---|
 | AL2023 | [`RPM-GPG-KEY-yasharf-al2023`](https://yasharf.github.io/postfix.AmazonLinux/RPM-GPG-KEY-yasharf-al2023), RSA-4096, fingerprint `777625EB8DD729DED69AFAE51AC59EAA21B89A3C` | yes | yes |
-| AL2027 | [`RPM-GPG-KEY-yasharf-al2027`](https://yasharf.github.io/postfix.AmazonLinux/RPM-GPG-KEY-yasharf-al2027), post-quantum ML-DSA-65+Ed25519 (OpenPGP v6) | yes | not yet |
+| AL2027 | [`RPM-GPG-KEY-yasharf-al2027`](https://yasharf.github.io/postfix.AmazonLinux/RPM-GPG-KEY-yasharf-al2027), post-quantum ML-DSA-65+Ed25519 (OpenPGP v6), fingerprint `18EF05EE60126EF5154EEB2A59884431DEF6A20C9A3F94B98F95A0BBA7FC2ACD` | yes | not yet |
 
 AL2027's `rpm` and `dnf` check post-quantum package signatures. Its `dnf` can't yet check a post-quantum signature on the repository metadata ([librepo#433](https://github.com/rpm-software-management/librepo/issues/433)), so the AL2027 `.repo` files set `repo_gpgcheck=0` for now. The metadata is signed anyway, so turning the check on later needs no change here beyond the `.repo` files (workaround [`al2027-repo-gpgcheck-off`](WORKAROUNDS.md#al2027-repo-gpgcheck-off)).
 
@@ -153,13 +153,7 @@ Each Amazon Linux release has its own key. Publish refuses to publish a release 
 | `AL2027_SIGNING_KEY` | ASCII-armored ML-DSA-65+Ed25519 secret key, for sq |
 | `AL2027_SIGNING_PASSPHRASE` | Its passphrase |
 
-To make the AL2027 key, on an AL2027 host or a Fedora host:
-
-```sh
-build/new-al2027-key.sh ~/al2027-key "Your Name (Amazon Linux 2027 package signing)" YasharF/postfix.AmazonLinux YasharF/dovecot.AmazonLinux
-```
-
-It writes the public key, the secret key, a random passphrase and a revocation certificate, and prints the `gh secret set` commands. Commit the public key as `RPM-GPG-KEY-yasharf-al2027`.
+The keys are made by hand: with gpg for AL2023, and with `sq` for AL2027, since gpg can't make post-quantum keys. [`build/fetch-sq.sh`](build/fetch-sq.sh) fetches an `sq` that runs on AL2027, Fedora, and Ubuntu with OpenSSL 3.5.
 
 AL2027 has no package that makes post-quantum signatures, so signing uses `sq` from Fedora 44's `sequoia-sq` package, fetched from Fedora's build system and pinned by its SHA-256 in [`build/fetch-sq.sh`](build/fetch-sq.sh). It's unpacked, not installed. This is workaround [`sq-from-fedora`](WORKAROUNDS.md#sq-from-fedora), which says how to swap in AL2027's own `sq` once it has one.
 

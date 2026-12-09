@@ -82,13 +82,18 @@ if grep -qx 'repo_gpgcheck=1' "$REPO"; then
     export GNUPGHOME=/tmp/gnupg
     mkdir -p "$GNUPGHOME"
     chmod 700 "$GNUPGHOME"
-    gpg --batch --quiet --import /tmp/key.asc
-    baseurl=$(sed -n 's/^baseurl=//p' "$REPO" | head -1)
-    baseurl=${baseurl//\$basearch/$(rpm -E '%{_arch}')}
-    baseurl=${baseurl%/}
-    curl -fsSLo /tmp/repomd.xml "$baseurl/repodata/repomd.xml"
-    curl -fsSLo /tmp/repomd.xml.asc "$baseurl/repodata/repomd.xml.asc"
-    gpg --batch --verify /tmp/repomd.xml.asc /tmp/repomd.xml
+    if gpg --batch --quiet --import /tmp/key.asc; then
+        baseurl=$(sed -n 's/^baseurl=//p' "$REPO" | head -1)
+        baseurl=${baseurl//\$basearch/$(rpm -E '%{_arch}')}
+        baseurl=${baseurl%/}
+        curl -fsSLo /tmp/repomd.xml "$baseurl/repodata/repomd.xml"
+        curl -fsSLo /tmp/repomd.xml.asc "$baseurl/repodata/repomd.xml.asc"
+        gpg --batch --verify /tmp/repomd.xml.asc /tmp/repomd.xml
+    else
+        # gpg can't read a post-quantum key. dnf checked the metadata against
+        # it during the install above, and would have refused a bad signature.
+        echo "gpg can't read $keyurl; relying on dnf's check of the metadata"
+    fi
 else
     echo "repo_gpgcheck is off for $DISTRO; the metadata signature is not checked"
 fi

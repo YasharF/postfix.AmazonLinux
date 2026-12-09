@@ -31,7 +31,7 @@ jobs:
   # so the list comes from Watch's artifact; no artifact means nothing to do.
   resolve:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       candidates: ${{ steps.resolve.outputs.candidates }}
       proceed: ${{ steps.resolve.outputs.proceed }}
@@ -59,12 +59,12 @@ jobs:
           if [ "${{ github.event_name }}" = 'workflow_dispatch' ]; then
             image=$(jq -r --arg d "$DISTRO" '.distros[$d].image // empty' policy.json)
             [ -n "$image" ] || { echo "$DISTRO is not in policy.json"; exit 1; }
-            candidates=$(jq -c -n \
+            candidates=$(jq -c -n --argjson runners "$(jq -c .runners policy.json)" \
               --arg distro "$DISTRO" --arg image "$image" --arg version "$VERSION" \
               --arg release "$RELEASE" --arg branch "$BRANCH" \
               --arg series "$(printf '%s' "$VERSION" | cut -d. -f1,2)" \
               '[ {distro: $distro, image: $image, version: $version, release: $release, branch: $branch, series: $series} as $c
-                 | ({x86_64: "ubuntu-24.04", aarch64: "ubuntu-24.04-arm"} | to_entries[])
+                 | ($runners | to_entries[])
                  | $c + {arch: .key, runner: .value} ]')
           elif [ "${{ steps.download.outcome }}" = 'success' ]; then
             candidates=$(jq -c . new-release/candidates.json)

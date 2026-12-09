@@ -149,16 +149,18 @@ while read -r ref; do
     fi
 done < <(sed -nE 's/^(Source|Patch)[0-9]*:[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\2/p' "$SPEC")
 
-# AL2023's alternatives knows --slave, not the --follower Fedora's %post uses.
-# --slave is the older name for the same option. Left alone the scriptlet exits
-# with a usage error, and rpm only warns, so the package installs without
-# sendmail, mailq, newaliases or rmail. AL2027's alternatives knows --follower.
+# WORKAROUND(al2023-alternatives-follower), AL2023: its alternatives knows
+# --slave, not the --follower Fedora's %post uses. --slave is the older name
+# for the same option. Left alone the scriptlet exits with a usage error, and
+# rpm only warns, so the package installs without sendmail, mailq, newaliases
+# or rmail. Applied only where alternatives lacks --follower; AL2027's has it.
 if alternatives --help 2>&1 | grep -q -- --follower; then
     echo "this alternatives understands --follower; leaving the scriptlets alone"
 else
     echo "rewriting --follower to --slave for AL2023's alternatives"
     sed -i 's/--follower /--slave /g' "$SPEC"
 fi
+# END WORKAROUND(al2023-alternatives-follower)
 
 chown -R builder "$WORK"
 

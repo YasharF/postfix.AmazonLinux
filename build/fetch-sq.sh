@@ -1,4 +1,6 @@
 #!/bin/bash
+# WORKAROUND(sq-from-fedora): this whole file. See WORKAROUNDS.md.
+#
 # Fetch Sequoia's sq, which can make post-quantum OpenPGP signatures, and print
 # the path to the binary.
 #

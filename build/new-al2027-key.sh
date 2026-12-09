@@ -30,9 +30,12 @@ umask 077
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 
+# WORKAROUND(sq-from-fedora): AL2027 has no sq package, so this fetches
+# Fedora's. With a package, this becomes SQ=${SQ:-sq}.
 if [ -z "${SQ:-}" ]; then
     SQ=$("$HERE/fetch-sq.sh" "$OUT/.sq")
 fi
+# END WORKAROUND(sq-from-fedora)
 sq() { "$SQ" --home none --batch "$@"; }
 
 head -c 32 /dev/urandom | base64 | tr -d '\n' > "$OUT/al2027-passphrase.txt"
@@ -43,7 +46,7 @@ sq key generate --profile rfc9580 --cipher-suite mldsa65-ed25519 --own-key \
     --output "$OUT/al2027-signing-key.asc" --rev-cert "$OUT/al2027-revocation.asc"
 sq key delete --cert-file "$OUT/al2027-signing-key.asc" --output "$OUT/RPM-GPG-KEY-yasharf-al2027"
 chmod 0644 "$OUT/RPM-GPG-KEY-yasharf-al2027"
-rm -rf "$OUT/.sq"
+rm -rf "$OUT/.sq"    # WORKAROUND(sq-from-fedora)
 
 if grep -q 'PRIVATE' "$OUT/RPM-GPG-KEY-yasharf-al2027"; then
     echo "the public key file holds secret key material; not using it"

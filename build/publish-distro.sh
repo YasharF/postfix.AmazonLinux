@@ -151,11 +151,8 @@ git -C "$SITE" -c user.name='github-actions[bot]' \
 for t in "${touched[@]}"; do
     series=${t%%/*}
     arch=${t##*/}
-    case $arch in
-        x86_64)  runner=ubuntu-24.04 ;;
-        aarch64) runner=ubuntu-24.04-arm ;;
-        *) log "no runner for $arch"; exit 1 ;;
-    esac
+    runner=$(jq -r --arg a "$arch" '.runners[$a] // empty' "$POLICY")
+    [ -n "$runner" ] || { log "$arch has no runner in policy.json"; exit 1; }
     jq -c -n --arg distro "$DISTRO" --arg image "$IMAGE" --arg series "$series" \
         --arg arch "$arch" --arg runner "$runner" --arg version "$(newest "$t")" \
         '{distro: $distro, image: $image, series: $series, arch: $arch, runner: $runner, version: $version}'

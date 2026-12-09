@@ -1,0 +1,16 @@
+# Keeps the GitHub Actions these workflows use up to date. The container images
+# and runner labels live in policy.json, which Dependabot does not read.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # A new release waits a week before it is proposed.
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci

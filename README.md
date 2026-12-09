@@ -31,7 +31,7 @@ The first `dnf` command asks you to accept the signing key.
 | AL2023 | [`RPM-GPG-KEY-yasharf-al2023`](https://yasharf.github.io/postfix.AmazonLinux/RPM-GPG-KEY-yasharf-al2023), RSA-4096, fingerprint `777625EB8DD729DED69AFAE51AC59EAA21B89A3C` | yes | yes |
 | AL2027 | [`RPM-GPG-KEY-yasharf-al2027`](https://yasharf.github.io/postfix.AmazonLinux/RPM-GPG-KEY-yasharf-al2027), post-quantum ML-DSA-65+Ed25519 (OpenPGP v6) | yes | not yet |
 
-AL2027's `rpm` and `dnf` check post-quantum package signatures. Its `dnf` can't yet check a post-quantum signature on the repository metadata ([librepo#433](https://github.com/rpm-software-management/librepo/issues/433)), so the AL2027 `.repo` files set `repo_gpgcheck=0` for now. The metadata is signed anyway, so turning the check on later needs no change here beyond the `.repo` files.
+AL2027's `rpm` and `dnf` check post-quantum package signatures. Its `dnf` can't yet check a post-quantum signature on the repository metadata ([librepo#433](https://github.com/rpm-software-management/librepo/issues/433)), so the AL2027 `.repo` files set `repo_gpgcheck=0` for now. The metadata is signed anyway, so turning the check on later needs no change here beyond the `.repo` files (workaround [`al2027-repo-gpgcheck-off`](WORKAROUNDS.md#al2027-repo-gpgcheck-off)).
 
 AL2023's `rpm` can't check anything newer than RSA, so AL2023 keeps an RSA key.
 
@@ -105,6 +105,8 @@ Four GitHub Actions workflows run in a chain:
 | `verify.yml` | Installs the RPMs in a clean container and runs mail through them: SMTP, STARTTLS, the `sendmail` command, every lookup backend, and an in-place upgrade from the distribution's own Postfix. |
 | `publish.yml` | Signs the RPMs and the metadata, installs from the assembled repository before uploading, uploads, and installs again from the live site. If that fails, the distribution's upload is reverted and the next `watch.yml` run rebuilds it. |
 
+Dependabot proposes updates to the actions the workflows use. The container images and runner labels are in `policy.json`.
+
 A failure for one Amazon Linux release, Postfix series or architecture doesn't stop the others. A release is published only when it verified on every architecture it was built for.
 
 Source tarballs come from `ftp.porcupine.org`, the Postfix release origin, and are checked against the Postfix release signing key ([`build/postfix-release-key.asc`](build/postfix-release-key.asc)). The spec comes from the newest Fedora branch that carries the series.
@@ -123,6 +125,7 @@ Edited by hand. Watch reads it every day.
 | `distros.<name>.eol_cycle` | The release's name at [endoflife.date](https://endoflife.date/amazon-linux), for the release dates Watch reports |
 | `distros.<name>.signer` | `gpg` (classic key) or `sq` (post-quantum key) |
 | `distros.<name>.repo_gpgcheck` | Whether the `.repo` files ask `dnf` to check the metadata signature |
+| `runners` | The GitHub runner for each architecture |
 
 ### Changes to the upstream spec
 
@@ -134,6 +137,8 @@ The Fedora spec is used unedited. Every difference is a build option:
 | AL2023 | `--follower` rewritten to `--slave` in the scriptlets, only if `alternatives` doesn't know `--follower` | AL2023's `alternatives` predates the new name; without this the package installs without `sendmail` |
 | AL2027 | `--define "rhel 10"` | Picks the spec's RHEL 10 branch: no NIS and no Berkeley DB, since AL2027 has `libnsl2` and `libdb` only in SPAL |
 | both | `Version` and `Release` set to the build's | When a Postfix release is newer than the one Fedora has packaged |
+
+The `--follower` rewrite is a workaround. [WORKAROUNDS.md](WORKAROUNDS.md) lists every workaround, where it's marked in the code, and when and how to remove it.
 
 ## Running it
 
@@ -156,7 +161,7 @@ build/new-al2027-key.sh ~/al2027-key "Your Name (Amazon Linux 2027 package signi
 
 It writes the public key, the secret key, a random passphrase and a revocation certificate, and prints the `gh secret set` commands. Commit the public key as `RPM-GPG-KEY-yasharf-al2027`.
 
-AL2027 has no package that makes post-quantum signatures, so signing uses `sq` from Fedora 44's `sequoia-sq` package, fetched from Fedora's build system and pinned by its SHA-256 in [`build/fetch-sq.sh`](build/fetch-sq.sh). It's unpacked, not installed.
+AL2027 has no package that makes post-quantum signatures, so signing uses `sq` from Fedora 44's `sequoia-sq` package, fetched from Fedora's build system and pinned by its SHA-256 in [`build/fetch-sq.sh`](build/fetch-sq.sh). It's unpacked, not installed. This is workaround [`sq-from-fedora`](WORKAROUNDS.md#sq-from-fedora), which says how to swap in AL2027's own `sq` once it has one.
 
 ### GitHub Pages
 

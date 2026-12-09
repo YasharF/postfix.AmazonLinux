@@ -104,6 +104,6 @@ for s in "${selected[@]}"; do
     done
 done
 
-printf '%s' "$candidates" | jq -c '[ .[] as $c
-    | ({x86_64: "ubuntu-24.04", aarch64: "ubuntu-24.04-arm"} | to_entries[])
+printf '%s' "$candidates" | jq -c --argjson runners "$(jq -c .runners "$POLICY")" '[ .[] as $c
+    | ($runners | to_entries[])
     | $c + {arch: .key, runner: .value} ]'

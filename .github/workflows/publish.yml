@@ -31,7 +31,7 @@ jobs:
   # No marker from Verify means nothing verified.
   resolve:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'cancelled'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       run_id: ${{ steps.resolve.outputs.run_id }}
       builds: ${{ steps.resolve.outputs.builds }}
@@ -76,7 +76,7 @@ jobs:
   publish:
     needs: resolve
     if: needs.resolve.outputs.proceed == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       actions: read
       contents: write
@@ -276,7 +276,7 @@ jobs:
   rollback:
     needs: [publish, smoke]
     if: always() && needs.publish.outputs.pushed == 'true' && needs.smoke.result == 'failure'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       actions: read
       contents: write

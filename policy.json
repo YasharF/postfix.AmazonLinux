@@ -4,6 +4,10 @@
   "series_count": 2,
   "oldest_series": "3.10",
   "exclude_series": [],
+  "runners": {
+    "x86_64": "ubuntu-26.04",
+    "aarch64": "ubuntu-26.04-arm"
+  },
   "distros": {
     "al2023": {
       "build": true,

@@ -68,8 +68,12 @@ gpg)
     }
     ;;
 sq)
+    # WORKAROUND(sq-from-fedora): AL2027 has no sq package, so this fetches
+    # Fedora's. With a package, these two lines become `dnf -y install
+    # sequoia-sq` and SQ=sq.
     dnf -y install cpio openssl-libs sqlite-libs
     SQ=$("$HERE/fetch-sq.sh" "$WORK/sq")
+    # END WORKAROUND(sq-from-fedora)
     sq() { "$SQ" --home none --batch "$@"; }
     fingerprint() { sq inspect "$1" 2>/dev/null | sed -n 's/^ *Fingerprint: //p' | head -1; }
 

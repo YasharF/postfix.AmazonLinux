@@ -27,7 +27,7 @@ jobs:
   # rpms-<distro>-<version>-<release>-<arch>, are also the matrix.
   resolve:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'cancelled'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       run_id: ${{ steps.resolve.outputs.run_id }}
       jobs: ${{ steps.resolve.outputs.jobs }}
@@ -58,11 +58,8 @@ jobs:
             vr=${rest%-*}
             release=${vr##*-}
             version=${vr%-*}
-            case "$arch" in
-              x86_64)  runner=ubuntu-24.04 ;;
-              aarch64) runner=ubuntu-24.04-arm ;;
-              *) echo "artifact $n does not name an architecture this can verify"; exit 1 ;;
-            esac
+            runner=$(jq -r --arg a "$arch" '.runners[$a] // empty' policy.json)
+            [ -n "$runner" ] || { echo "artifact $n names $arch, which has no runner in policy.json"; exit 1; }
             image=$(jq -r --arg d "$distro" '.distros[$d].image // empty' policy.json)
             [ -n "$image" ] || { echo "artifact $n names $distro, which is not in policy.json"; exit 1; }
             jobs=$(printf '%s' "$jobs" | jq -c \
@@ -218,7 +215,7 @@ jobs:
   signal:
     needs: [resolve, verify]
     if: always() && needs.resolve.outputs.proceed == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     env:
       GH_TOKEN: ${{ github.token }}
       JOBS: ${{ needs.resolve.outputs.jobs }}

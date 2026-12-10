@@ -83,7 +83,7 @@ postconf -e \
 	'virtual_transport = lmtp:unix:private/dovecot-lmtp' \
 	'smtpd_sasl_type = dovecot' \
 	'smtpd_sasl_path = private/auth' \
-	'smtpd_sender_login_maps = inline:{ test@example.com = test@example.com, other@example.com = other@example.com }' \
+	'smtpd_sender_login_maps = inline:{ test@example.com=test@example.com, other@example.com=other@example.com }' \
 	'smtpd_tls_cert_file = /etc/pki/tls/certs/postfix.pem' \
 	'smtpd_tls_key_file = /etc/pki/tls/private/postfix.key' \
 	'smtpd_tls_security_level = may' \

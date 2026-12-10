@@ -43,15 +43,15 @@ disable_vrfy_command = yes
 # service started by spawn.
 smtpd_restriction_classes = verify_strict
 verify_strict = reject
-verify_recipient_restrictions = check_recipient_access inline:{ strict@example.com = verify_strict }, check_policy_service unix:private/policy, permit_mynetworks, reject
+verify_recipient_restrictions = check_recipient_access inline:{ strict@example.com=verify_strict }, check_policy_service unix:private/policy, permit_mynetworks, reject
 policy_time_limit = 3600
 
 # Mail for other domains goes to verify/smtp-sink.py: plainly through the
 # relayhost, and for wrapped.test through an smtp client in TLS wrapper mode.
 relayhost = [127.0.0.1]:2529
-transport_maps = inline:{ wrapped.test = smtpwrap:[127.0.0.1]:2530 }
+transport_maps = inline:{ wrapped.test=smtpwrap:[127.0.0.1]:2530 }
 smtp_header_checks = regexp:/etc/postfix/smtp_header_checks
-sender_canonical_maps = inline:{ canon-me@example.com = canonical@example.com }
+sender_canonical_maps = inline:{ canon-me@example.com=canonical@example.com }
 
 # X25519MLKEM768 is a post-quantum hybrid group. Both ends' OpenSSL must
 # support it.

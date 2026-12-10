@@ -1,6 +1,7 @@
 #!/bin/bash
 # Install the built Postfix RPMs in a clean Amazon Linux container and start
-# Postfix for verify.yml to test.
+# Postfix for verify.yml to test, with the extra services in
+# verify/master.cf.settings.
 #
 #   verify/run.sh /w/rpms
 #
@@ -56,6 +57,24 @@ postconf -e "${settings[@]}"
 # resolver config in a bare container.
 sed -i -E 's/^([a-z]+ +(inet|unix|fifo|pass) +[ny-]+ +[ny-]+ +)y( +)/\1n\3/' /etc/postfix/master.cf
 
+# The extra services, and the files their settings name.
+while read -r opt arg; do
+	postconf "$opt" "$arg"
+done < <(grep -vE '^[[:space:]]*(#|$)' "$HERE/master.cf.settings")
+install -m 0644 "$HERE/postscreen_access.cidr" "$HERE/subcleanup_header_checks" \
+	"$HERE/smtp_header_checks" /etc/postfix/
+install -D -m 0755 "$HERE/policy.py" /usr/local/libexec/verify-policy.py
+
+# A certificate for SNI. The table's values are file names, and postmap -F
+# stores each file's content.
+install -d -m 0700 /etc/postfix/sni
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+	-nodes -days 1 -subj /CN=mail-sni.example.com \
+	-keyout /etc/postfix/sni/key.pem -out /etc/postfix/sni/cert.pem
+cat /etc/postfix/sni/key.pem /etc/postfix/sni/cert.pem >/etc/postfix/sni/mail-sni.pem
+echo 'mail-sni.example.com /etc/postfix/sni/mail-sni.pem' >/etc/postfix/sni_chains
+postmap -F "$(postconf -h default_database_type):/etc/postfix/sni_chains"
+
 # Newer Fedora specs create the queue directories with tmpfiles.d. A host runs
 # it at install and at boot, but a container doesn't, and Postfix won't start
 # without the directories.
@@ -70,8 +89,12 @@ ls -la /var/spool/postfix
 postconf -n
 
 # /etc/aliases comes from the setup package, because the spec removes its own
-# copy. postalias fails without it.
+# copy. postalias fails without it. The two test recipients must exist, so
+# that a refusal comes from the restriction under test.
 [ -e /etc/aliases ] || printf 'postmaster: root\n' >/etc/aliases
+for a in strict policy-reject; do
+	grep -q "^$a:" /etc/aliases || echo "$a: root" >>/etc/aliases
+done
 
 # postalias, not newaliases, which only reaches postalias through the
 # alternatives links. The timeout stops a hang looking like a slow start.

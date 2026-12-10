@@ -1,7 +1,9 @@
 name: Verify
 # Installs a Build run's RPMs in a clean container of their Amazon Linux
-# release and checks Postfix: every lookup table type loads, mail goes through
-# SMTP and STARTTLS, and Amazon Linux's own Postfix upgrades to it in place.
+# release and checks Postfix: every lookup table type loads; mail goes through
+# SMTP and STARTTLS, postscreen, a milter, a policy service, header checks and
+# out through relays; TLS uses post-quantum key exchange and SNI; Amazon
+# Linux's own Postfix upgrades to it in place; and it delivers to Dovecot.
 #
 # A release passes when it passes on every architecture it was built for. A
 # failed release doesn't hold back the others.
@@ -131,6 +133,12 @@ jobs:
       - name: Postfix agrees its own configuration is sane
         run: docker exec postfix postfix check
 
+      # A renamed or removed parameter shows up here first.
+      - name: postconf has no warnings about the configuration
+        run: |
+          warnings=$(docker exec postfix sh -c 'postconf -n 2>&1 >/dev/null')
+          [ -z "$warnings" ] || { echo "$warnings"; exit 1; }
+
       - name: Every map plugin loads, and the local ones round trip
         run: docker exec postfix /w/verify/check-maps.sh
 
@@ -152,6 +160,213 @@ jobs:
             'printf "Subject: postfix verify sendmail\n\nmarker: sendmail-cmd\n" | sendmail -f verify@example.com root@example.com'
           docker exec postfix /w/verify/wait-for-delivery.sh /root/Maildir sendmail-cmd
 
+      - name: EHLO leaves out CHUNKING and VRFY, and VRFY is refused
+        run: |
+          docker exec postfix python3 /w/verify/smtp-probe.py ehlo --absent CHUNKING VRFY
+          docker exec postfix python3 /w/verify/smtp-probe.py vrfy
+
+      - name: A message with a bare newline is refused
+        run: docker exec postfix python3 /w/verify/smtp-probe.py bare-lf --to root@example.com
+
+      # The runner's OpenSSL is the client, and it has the post-quantum
+      # groups.
+      - name: Hybrid post-quantum key exchange over STARTTLS
+        run: |
+          openssl version
+          out=$(openssl s_client -starttls smtp -connect 127.0.0.1:25 \
+            -groups X25519MLKEM768 </dev/null 2>&1 || true)
+          echo "$out" | grep -E 'Negotiated TLS1.3 group|Cipher is' || true
+          echo "$out" | grep -q 'Negotiated TLS1.3 group: X25519MLKEM768' \
+            || { echo "did not negotiate X25519MLKEM768"; exit 1; }
+
+      - name: SNI picks the certificate from tls_server_sni_maps
+        run: |
+          subject_for() {
+            openssl s_client -starttls smtp -connect 127.0.0.1:25 ${1:+-servername "$1"} \
+              </dev/null 2>/dev/null | openssl x509 -noout -subject
+          }
+          default=$(subject_for "")
+          sni=$(subject_for mail-sni.example.com)
+          echo "default: $default"
+          echo "sni:     $sni"
+          case $sni in *mail-sni.example.com*) ;; *) echo "SNI did not select the mapped certificate"; exit 1 ;; esac
+          case $default in *mail-sni.example.com*) echo "a client without SNI got the SNI certificate"; exit 1 ;; esac
+
+      # The container shares the runner's network, and the runner's own
+      # resolver is on 127.0.0.53, so 127.0.0.1:53 is free. Only the
+      # container's resolv.conf changes.
+      - name: Start the DNSBL test zone
+        run: |
+          docker exec -d postfix sh -c \
+            'python3 /w/verify/dnsbl-zone.py --zone dnsbl.test --listed 127.0.0.4 >/var/log/dnsbl-zone.log 2>&1'
+          docker exec postfix sh -c \
+            'printf "nameserver 127.0.0.1\noptions timeout:1 attempts:1\n" >/etc/resolv.conf'
+          for _ in $(seq 1 10); do
+            got=$(docker exec postfix getent ahostsv4 4.0.0.127.dnsbl.test | awk '{print $1; exit}')
+            [ "$got" = 127.0.0.2 ] && exit 0
+            sleep 1
+          done
+          docker exec postfix cat /var/log/dnsbl-zone.log || true
+          echo "the test zone does not answer"
+          exit 1
+
+      # postscreen tells clients apart by address, and every 127/8 address
+      # reaches the loopback interface.
+      - name: postscreen drops a client its access list denies
+        run: |
+          docker exec postfix python3 /w/verify/smtp-send.py --port 2525 --source 127.0.0.2 \
+            --to root@example.com --marker ps-denied --expect-code 521
+
+      - name: postscreen refuses a client the DNSBL lists
+        run: |
+          docker exec postfix python3 /w/verify/smtp-send.py --port 2525 --source 127.0.0.4 \
+            --to root@example.com --marker ps-dnsbl --expect-code 5xx
+
+      - name: postscreen refuses a client that talks before the greeting
+        run: |
+          docker exec postfix python3 /w/verify/smtp-probe.py --port 2525 --source 127.0.0.5 \
+            pregreet --to root@example.com
+
+      - name: postscreen hands permitted and clean clients to smtpd
+        run: |
+          for src in 127.0.0.3 127.0.0.6; do
+            docker exec postfix python3 /w/verify/smtp-send.py --port 2525 --source "$src" \
+              --to root@example.com --marker "ps-pass-$src"
+            docker exec postfix /w/verify/wait-for-delivery.sh /root/Maildir "ps-pass-$src"
+          done
+
+      - name: Port 465 takes TLS from the first byte, and no plaintext
+        run: |
+          docker exec postfix python3 /w/verify/smtp-send.py --port 465 --tls-wrapper \
+            --to root@example.com --marker submissions
+          docker exec postfix /w/verify/wait-for-delivery.sh /root/Maildir submissions
+          # A plaintext client waits for a greeting that never comes.
+          out=$(docker exec postfix python3 /w/verify/smtp-send.py --port 465 --timeout 10 \
+            --to root@example.com --marker submissions-plain || true)
+          echo "$out"
+          echo "$out" | grep -qi 'timed out' \
+            || { echo "465 did not leave a plaintext client waiting"; exit 1; }
+
+      - name: A milter adds a header, and mail is deferred while the milter is down
+        run: |
+          docker exec -d postfix sh -c \
+            'python3 /w/verify/test-milter.py --listen 127.0.0.1:8895 >/var/log/test-milter.log 2>&1'
+          for i in $(seq 1 10); do
+            (exec 3<>/dev/tcp/127.0.0.1/8895) 2>/dev/null && break
+            if [ "$i" = 10 ]; then
+              docker exec postfix cat /var/log/test-milter.log || true
+              echo "the milter never listened on 8895"
+              exit 1
+            fi
+            sleep 1
+          done
+          docker exec postfix python3 /w/verify/smtp-send.py --port 2526 \
+            --to root@example.com --marker milter-on
+          docker exec postfix /w/verify/wait-for-delivery.sh /root/Maildir milter-on
+          f=$(docker exec postfix grep -rlsx 'marker: milter-on' /root/Maildir/new /root/Maildir/cur | head -1)
+          docker exec postfix grep -q '^X-Verify-Milter: seen' "$f" \
+            || { docker exec postfix cat "$f"; echo "the milter's header is missing"; exit 1; }
+          docker exec postfix pkill -f test-milter.py
+          sleep 1
+          docker exec postfix python3 /w/verify/smtp-send.py --port 2526 \
+            --to root@example.com --marker milter-off --expect-code 4xx
+
+      # strict and policy-reject are aliases of root, so local delivery would
+      # accept them. 554 is the code of a plain reject.
+      - name: A restriction class and a spawn policy service decide recipients
+        run: |
+          docker exec postfix python3 /w/verify/smtp-send.py --port 2527 \
+            --to strict@example.com --marker class-strict --expect-code 554
+          out=$(docker exec postfix python3 /w/verify/smtp-send.py --port 2527 \
+            --to policy-reject@example.com --marker policy-reject --expect-code 5xx)
+          echo "$out"
+          echo "$out" | grep -q 'verify policy refused' \
+            || { echo "the refusal did not come from the policy service"; exit 1; }
+          docker exec postfix python3 /w/verify/smtp-send.py --port 2527 \
+            --to root@example.com --marker restrict-pass
+          docker exec postfix /w/verify/wait-for-delivery.sh /root/Maildir restrict-pass
+
+      - name: A second cleanup service applies its own header_checks
+        run: |
+          for port in 2528 25; do
+            docker exec postfix python3 /w/verify/smtp-send.py --port "$port" \
+              --to root@example.com --marker "hc$port-port" --header 'X-Verify-Strip: remove me'
+            docker exec postfix /w/verify/wait-for-delivery.sh /root/Maildir "hc$port-port"
+          done
+          has_header() {
+            f=$(docker exec postfix grep -rlsx "marker: hc$1-port" /root/Maildir/new /root/Maildir/cur | head -1)
+            [ -n "$f" ] || { echo "no message carries marker hc$1-port"; exit 1; }
+            docker exec postfix grep -q '^X-Verify-Strip:' "$f"
+          }
+          if has_header 2528; then
+            echo "subcleanup kept the header its header_checks remove"
+            exit 1
+          fi
+          has_header 25 || { echo "the default cleanup removed the header too"; exit 1; }
+
+      - name: sender_canonical_maps rewrites the sender
+        run: |
+          docker exec postfix python3 /w/verify/smtp-send.py --sender canon-me@example.com \
+            --to root@example.com --marker canonical
+          docker exec postfix /w/verify/wait-for-delivery.sh /root/Maildir canonical
+          f=$(docker exec postfix grep -rlsx 'marker: canonical' /root/Maildir/new /root/Maildir/cur | head -1)
+          docker exec postfix grep -q '^Return-Path: <canonical@example.com>' "$f" \
+            || { docker exec postfix cat "$f"; echo "the sender was not rewritten"; exit 1; }
+
+      # The sink marks each message with whether it arrived over TLS.
+      - name: Mail goes out through the relayhost, and through an smtp client in TLS wrapper mode
+        run: |
+          docker exec -d postfix sh -c 'python3 /w/verify/smtp-sink.py --dir /var/tmp/sink \
+            --listen 127.0.0.1:2529 --listen 127.0.0.1:2530:tls \
+            --cert /etc/pki/tls/certs/postfix.pem --key /etc/pki/tls/private/postfix.key \
+            >/var/log/smtp-sink.log 2>&1'
+          for port in 2529 2530; do
+            for i in $(seq 1 10); do
+              (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null && break
+              if [ "$i" = 10 ]; then
+                docker exec postfix cat /var/log/smtp-sink.log || true
+                echo "the sink never listened on $port"
+                exit 1
+              fi
+              sleep 1
+            done
+          done
+          docker exec postfix python3 /w/verify/smtp-send.py --to someone@relay.test \
+            --marker relay-plain --header 'X-Verify-Outbound-Strip: remove me'
+          docker exec postfix python3 /w/verify/smtp-send.py --to someone@wrapped.test \
+            --marker relay-wrapped
+          sunk() { docker exec postfix grep -rls "marker: $1" /var/tmp/sink | head -1; }
+          for m in relay-plain relay-wrapped; do
+            for i in $(seq 1 60); do
+              [ -n "$(sunk "$m")" ] && break
+              if [ "$i" = 60 ]; then
+                docker exec postfix cat /var/log/smtp-sink.log || true
+                docker exec postfix postqueue -p || true
+                echo "$m never reached the sink"
+                exit 1
+              fi
+              sleep 1
+            done
+          done
+          if docker exec postfix grep -q '^X-Verify-Outbound-Strip:' "$(sunk relay-plain)"; then
+            echo "smtp_header_checks did not remove the header"
+            exit 1
+          fi
+          docker exec postfix grep -q '^X-Sink-TLS: yes' "$(sunk relay-wrapped)" \
+            || { echo "the wrapped.test message did not arrive over TLS"; exit 1; }
+
+      - name: qshape and pflogsumm run
+        run: |
+          out=$(docker exec postfix qshape)
+          echo "$out"
+          echo "$out" | grep -q TOTAL || { echo "qshape printed no table"; exit 1; }
+          out=$(docker exec postfix pflogsumm /var/log/maillog)
+          echo "$out" | head -40
+          echo "$out" | grep -q 'Grand Totals' || { echo "pflogsumm printed no summary"; exit 1; }
+
+      - name: Every file in every subpackage finds its libraries
+        run: docker exec postfix /w/verify/check-linkage.sh 'postfix*'
+
       - name: Nothing is stuck in the queue
         run: |
           docker exec postfix postqueue -p
@@ -165,7 +380,7 @@ jobs:
           docker run --rm -v "$PWD:/w" -w /w "$IMAGE" bash -euxc '
             dnf -y install shadow-utils openssl hostname procps-ng systemd postfix
             before=$(rpm -q --qf "%{epoch}:%{version}-%{release}" postfix)
-            # Pass only installed packages, because dnf upgrade doesn't install.
+            # Pass only installed packages, because dnf upgrade does not install.
             pkgs=()
             for f in $(find /w/rpms -name "postfix-*.rpm" \
                 ! -name "*-debuginfo-*" ! -name "*-debugsource-*" | sort); do
@@ -179,12 +394,40 @@ jobs:
             [ "$got" = "$want" ]
             [ "$(postconf -h mail_version)" = "$(rpm -q --qf "%{version}" postfix)" ]
             # Newer Fedora specs create the queue directories with tmpfiles.d,
-            # which doesn't run in a container.
+            # which does not run in a container.
             if [ -e /usr/lib/tmpfiles.d/postfix.conf ]; then
               systemd-tmpfiles --create /usr/lib/tmpfiles.d/postfix.conf
             fi
             postfix check
           '
+
+      # The newest series the Dovecot repository publishes for this Amazon
+      # Linux release. A release it doesn't publish for yet is skipped, so a
+      # new Amazon Linux release doesn't wait on the other repository.
+      - name: Find the published Dovecot for this Amazon Linux release
+        id: partner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISTRO: ${{ matrix.job.distro }}
+        run: |
+          repo=$(jq -r .together.repo policy.json)
+          site=$(jq -r .together.site policy.json)
+          pkg=$(jq -r .together.package policy.json)
+          files=$(gh api "repos/$repo/contents/?ref=gh-pages" --jq '.[].name')
+          name=$(printf '%s\n' "$files" | { grep -E "^$pkg-$DISTRO-[0-9.]+\.repo$" || true; } \
+            | sort -V | tail -1)
+          if [ -z "$name" ]; then
+            echo "::warning::$repo publishes no $pkg for $DISTRO, so Postfix and Dovecot aren't tested together"
+            exit 0
+          fi
+          echo "url=$site/$name" >> "$GITHUB_OUTPUT"
+          echo "testing with $site/$name"
+
+      - name: Postfix and Dovecot together
+        if: steps.partner.outputs.url != ''
+        env:
+          URL: ${{ steps.partner.outputs.url }}
+        run: docker run --rm -v "$PWD:/w" -w /w "$IMAGE" ./verify/together.sh postfix /w/rpms "$URL"
 
       - name: Diagnose a failure
         if: failure()
@@ -199,6 +442,10 @@ jobs:
           docker exec postfix postconf -n || true
           echo "=== master.cf ==="
           docker exec postfix cat /etc/postfix/master.cf || true
+          for f in dnsbl-zone test-milter smtp-sink; do
+            echo "=== $f log ==="
+            docker exec postfix cat /var/log/$f.log || true
+          done
 
       - name: Package list
         if: always()

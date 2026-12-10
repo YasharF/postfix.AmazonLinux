@@ -12,7 +12,7 @@ DIR=${1:?usage: wait-for-delivery.sh <maildir> <marker>}
 MARKER=${2:?usage: wait-for-delivery.sh <maildir> <marker>}
 
 for _ in $(seq 1 60); do
-	if grep -rqs "marker: $MARKER" "$DIR/new" "$DIR/cur"; then
+	if grep -rqsx "marker: $MARKER" "$DIR/new" "$DIR/cur"; then
 		echo "delivered: $MARKER"
 		exit 0
 	fi

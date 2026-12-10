@@ -1,0 +1,3 @@
+# header_checks for the subcleanup service only. The default cleanup keeps
+# this header.
+/^X-Verify-Strip:/ IGNORE

@@ -1,0 +1,2 @@
+# smtp_header_checks: applied by the smtp client, on the way out.
+/^X-Verify-Outbound-Strip:/ IGNORE

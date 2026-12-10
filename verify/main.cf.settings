@@ -19,3 +19,44 @@ smtpd_tls_loglevel = 1
 
 # Log to a file, because the container runs no syslog.
 maillog_file = /var/log/maillog
+
+# The settings below are for the services verify/master.cf.settings adds.
+
+# postscreen, on port 2525. The access list stands alone, without
+# permit_mynetworks, so loopback clients get tested too. verify/dnsbl-zone.py
+# serves dnsbl.test.
+postscreen_access_list = cidr:/etc/postfix/postscreen_access.cidr
+postscreen_denylist_action = drop
+postscreen_dnsbl_sites = dnsbl.test
+postscreen_dnsbl_action = enforce
+postscreen_greet_action = enforce
+postscreen_greet_wait = 2s
+
+# Refuse a message with a bare newline, from every client. By default
+# $mynetworks is exempt.
+smtpd_forbid_bare_newline = reject
+smtpd_forbid_bare_newline_exclusions =
+smtpd_discard_ehlo_keywords = chunking
+disable_vrfy_command = yes
+
+# Recipient restrictions for port 2527: a restriction class, and a policy
+# service started by spawn.
+smtpd_restriction_classes = verify_strict
+verify_strict = reject
+verify_recipient_restrictions = check_recipient_access inline:{ strict@example.com = verify_strict }, check_policy_service unix:private/policy, permit_mynetworks, reject
+policy_time_limit = 3600
+
+# Mail for other domains goes to verify/smtp-sink.py: plainly through the
+# relayhost, and for wrapped.test through an smtp client in TLS wrapper mode.
+relayhost = [127.0.0.1]:2529
+transport_maps = inline:{ wrapped.test = smtpwrap:[127.0.0.1]:2530 }
+smtp_header_checks = regexp:/etc/postfix/smtp_header_checks
+sender_canonical_maps = inline:{ canon-me@example.com = canonical@example.com }
+
+# X25519MLKEM768 is a post-quantum hybrid group. Both ends' OpenSSL must
+# support it.
+tls_eecdh_auto_curves = X25519MLKEM768 X25519 prime256v1 secp384r1
+
+# SNI: a client asking for mail-sni.example.com gets that certificate.
+# verify/run.sh makes the certificate and builds the table.
+tls_server_sni_maps = ${default_database_type}:/etc/postfix/sni_chains

@@ -81,7 +81,7 @@ Four GitHub Actions workflows run in a chain:
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `watch.yml`   | Runs daily and looks for new Postfix releases in the series being built                                                                                                                                                            |
 | `build.yml`   | Builds each release for each Amazon Linux release and architecture, in an Amazon Linux container                                                                                                                                   |
-| `verify.yml`  | Installs the packages in a clean container and sends mail through them: SMTP, STARTTLS, the `sendmail` command, every lookup table type, and an upgrade from Amazon Linux's own Postfix                                            |
+| `verify.yml`  | Installs the packages in a clean container and sends mail through them: SMTP, STARTTLS with post-quantum key exchange and SNI, port 465, the `sendmail` command, every lookup table type, postscreen, a milter, a policy service, header checks, relaying out, `qshape` and `pflogsumm`, an upgrade from Amazon Linux's own Postfix, and delivery to this project's Dovecot |
 | `publish.yml` | Signs the packages and the repository metadata, then installs from the new repository before and after uploading it. If the install after the upload fails, the upload is undone, and the next Watch run builds the release again. |
 
 A release is published only after it passes on every architecture.

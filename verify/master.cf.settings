@@ -1,0 +1,40 @@
+# Services verify/run.sh adds to master.cf. Each line is a postconf option and
+# its argument: -M defines a service, and -P sets one of its -o parameters.
+
+# postscreen on 2525. It hands clients that pass to smtpd, and uses dnsblog
+# for DNSBL lookups.
+-M 127.0.0.1:2525/inet=127.0.0.1:2525 inet n - n - 1 postscreen
+-M smtpd/pass=smtpd pass - - n - - smtpd
+-M dnsblog/unix=dnsblog unix - - n - 0 dnsblog
+-M tlsproxy/unix=tlsproxy unix - - n - 0 tlsproxy
+
+# TLS from the first byte on 465, and no plaintext.
+-M 127.0.0.1:465/inet=127.0.0.1:465 inet n - n - - smtpd
+-P 127.0.0.1:465/inet/syslog_name=postfix/submissions
+-P 127.0.0.1:465/inet/smtpd_tls_wrappermode=yes
+-P 127.0.0.1:465/inet/smtpd_tls_security_level=encrypt
+
+# A milter on 2526. While the milter is down, mail is deferred, not accepted.
+-M 127.0.0.1:2526/inet=127.0.0.1:2526 inet n - n - - smtpd
+-P 127.0.0.1:2526/inet/syslog_name=postfix/milter
+-P 127.0.0.1:2526/inet/smtpd_milters=inet:127.0.0.1:8895
+-P 127.0.0.1:2526/inet/milter_default_action=tempfail
+
+# The recipient restrictions in main.cf, on 2527, and the policy service they
+# ask.
+-M 127.0.0.1:2527/inet=127.0.0.1:2527 inet n - n - - smtpd
+-P 127.0.0.1:2527/inet/syslog_name=postfix/restrict
+-P 127.0.0.1:2527/inet/smtpd_recipient_restrictions=$verify_recipient_restrictions
+-M policy/unix=policy unix - n n - 0 spawn user=nobody argv=/usr/bin/python3 /usr/local/libexec/verify-policy.py
+
+# smtpd on 2528 uses a second cleanup service, with its own header_checks.
+-M 127.0.0.1:2528/inet=127.0.0.1:2528 inet n - n - - smtpd
+-P 127.0.0.1:2528/inet/syslog_name=postfix/subcleanup
+-P 127.0.0.1:2528/inet/cleanup_service_name=subcleanup
+-M subcleanup/unix=subcleanup unix n - n - 0 cleanup
+-P subcleanup/unix/header_checks=regexp:/etc/postfix/subcleanup_header_checks
+
+# An smtp client that speaks TLS from the first byte, for transport_maps.
+-M smtpwrap/unix=smtpwrap unix - - n - - smtp
+-P smtpwrap/unix/smtp_tls_wrappermode=yes
+-P smtpwrap/unix/smtp_tls_security_level=encrypt

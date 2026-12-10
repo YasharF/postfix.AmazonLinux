@@ -1,0 +1,3 @@
+# postscreen's access list. Other loopback clients go through its tests.
+127.0.0.2/32 reject
+127.0.0.3/32 permit

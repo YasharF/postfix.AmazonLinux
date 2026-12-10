@@ -17,5 +17,10 @@
       "image": "public.ecr.aws/amazonlinux/amazonlinux:2027",
       "signer": "sq"
     }
+  },
+  "together": {
+    "package": "dovecot",
+    "repo": "YasharF/dovecot.AmazonLinux",
+    "site": "https://yasharf.github.io/dovecot.AmazonLinux"
   }
 }

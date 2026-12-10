@@ -424,6 +424,7 @@ jobs:
           echo "testing with $site/$name"
 
       - name: Postfix and Dovecot together
+        timeout-minutes: 10
         if: steps.partner.outputs.url != ''
         env:
           URL: ${{ steps.partner.outputs.url }}

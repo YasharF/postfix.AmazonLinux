@@ -1,6 +1,6 @@
 name: Build
-# Builds Postfix RPMs, one job per distribution, release and architecture. A
-# failed job does not stop the others.
+# Builds Postfix RPMs, one job per Amazon Linux release, Postfix release and
+# architecture. A failed job doesn't stop the others.
 
 on:
   workflow_run:
@@ -27,8 +27,8 @@ permissions:
   contents: read
 
 jobs:
-  # A manual run names one release. A run from Watch carries only its run id,
-  # so the list comes from Watch's artifact; no artifact means nothing to do.
+  # A manual run names one release. A run started by Watch reads the list from
+  # Watch's artifact. Without an artifact, there's nothing to build.
   resolve:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-26.04
@@ -91,7 +91,7 @@ jobs:
           docker run --rm -v "$PWD:/w" -w /w '${{ matrix.job.image }}' \
             ./build/build.sh '${{ matrix.job.version }}' '${{ matrix.job.release }}' '${{ matrix.job.branch }}'
 
-      # The name carries everything Verify and Publish need to place the RPMs.
+      # Verify and Publish read where the RPMs belong from the artifact name.
       - uses: actions/upload-artifact@v7
         with:
           name: rpms-${{ matrix.job.distro }}-${{ matrix.job.version }}-${{ matrix.job.release }}-${{ matrix.job.arch }}

@@ -1,11 +1,10 @@
 name: Verify
-# Installs a Build run's RPMs on a clean Amazon Linux container of the release
-# they are for, and checks Postfix works: lookup backends load, mail goes
-# through SMTP and STARTTLS, and the distribution's own Postfix upgrades in
-# place to it.
+# Installs a Build run's RPMs in a clean container of their Amazon Linux
+# release and checks Postfix: every lookup table type loads, mail goes through
+# SMTP and STARTTLS, and Amazon Linux's own Postfix upgrades to it in place.
 #
-# A release is verified when it passed on every architecture it was built for.
-# Releases that failed do not hold back the ones that passed.
+# A release passes when it passes on every architecture it was built for. A
+# failed release doesn't hold back the others.
 
 on:
   workflow_run:
@@ -22,9 +21,9 @@ permissions:
   contents: read
 
 jobs:
-  # Build may have failed for some releases, so this looks at the artifacts it
-  # left rather than its conclusion. Their names,
-  # rpms-<distro>-<version>-<release>-<arch>, are also the matrix.
+  # Build may have failed for some releases, so read the artifacts it left,
+  # not its result. The artifact names, rpms-<distro>-<version>-<release>-<arch>,
+  # form the matrix.
   resolve:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-26.04
@@ -100,8 +99,8 @@ jobs:
           run-id: ${{ needs.resolve.outputs.run_id }}
           github-token: ${{ github.token }}
 
-      # docker exec into a long-lived container, so setup output streams into
-      # the log and a failure lands on the step that caused it.
+      # Each step runs with docker exec in one long-running container, so output
+      # streams to the log and a failure shows on its own step.
       - name: Start a container
         run: docker run -d --name postfix --network host -v "$PWD:/w" -w /w "$IMAGE" sleep infinity
 
@@ -119,8 +118,8 @@ jobs:
           echo "postfix never listened on 127.0.0.1:25"
           exit 1
 
-      # No version is hardcoded: the binary must match its own package. That
-      # holds for any release, and catches a build from the wrong tarball.
+      # The binary's version must match its own package. This catches a build
+      # from the wrong tarball, without hardcoding a version.
       - name: The running binary is the version its package claims
         run: |
           pkg=$(docker exec postfix rpm -q --qf '%{version}' postfix)
@@ -159,14 +158,14 @@ jobs:
           [ "$(docker exec postfix sh -c 'postqueue -p | grep -c "^[A-F0-9]"')" = 0 ] \
             || { echo "messages left in the queue"; exit 1; }
 
-      # The upgrade path a real host takes. A separate container, so the
-      # checks above run against a clean install.
+      # The upgrade a real host does. It uses its own container, so the checks
+      # above test a clean install.
       - name: The distribution's own Postfix upgrades in place
         run: |
           docker run --rm -v "$PWD:/w" -w /w "$IMAGE" bash -euxc '
             dnf -y install shadow-utils openssl hostname procps-ng systemd postfix
             before=$(rpm -q --qf "%{epoch}:%{version}-%{release}" postfix)
-            # Only the packages that are installed: dnf upgrade is not install.
+            # Pass only installed packages, because dnf upgrade doesn't install.
             pkgs=()
             for f in $(find /w/rpms -name "postfix-*.rpm" \
                 ! -name "*-debuginfo-*" ! -name "*-debugsource-*" | sort); do
@@ -179,8 +178,8 @@ jobs:
             echo "the distribution shipped $before; upgraded to $got"
             [ "$got" = "$want" ]
             [ "$(postconf -h mail_version)" = "$(rpm -q --qf "%{version}" postfix)" ]
-            # Newer Fedora specs ship the queue tree as a tmpfiles.d config,
-            # which no container runs.
+            # Newer Fedora specs create the queue directories with tmpfiles.d,
+            # which doesn't run in a container.
             if [ -e /usr/lib/tmpfiles.d/postfix.conf ]; then
               systemd-tmpfiles --create /usr/lib/tmpfiles.d/postfix.conf
             fi
@@ -213,8 +212,8 @@ jobs:
           name: verified-${{ matrix.job.distro }}-${{ matrix.job.version }}-${{ matrix.job.release }}-${{ matrix.job.arch }}
           path: verified
 
-  # Runs even when some legs failed. A release is passed on only if every
-  # architecture it was built for verified.
+  # Runs even when some jobs failed. A release goes on to Publish only if it
+  # passed on every architecture it was built for.
   signal:
     needs: [resolve, verify]
     if: always() && needs.resolve.outputs.proceed == 'true'

@@ -1,11 +1,10 @@
 name: Publish
-# Adds verified RPMs to the dnf repositories on gh-pages, one distribution at a
-# time, and installs from the live site afterwards. A distribution that fails
-# anywhere is left out or rolled back; the others still publish.
+# Adds verified RPMs to the repositories on gh-pages, one Amazon Linux release
+# at a time, then installs from the live site. A release that fails anywhere is
+# left out or rolled back. The others still publish.
 #
-# Layout: <distro>/<series>/<arch>/, plus one <package>-<distro>-<series>.repo
-# per series and one RPM-GPG-KEY-yasharf-<distro> per distribution. Nothing is
-# ever removed, so older builds stay installable.
+# Layout: <distro>/<series>/<arch>/, one <package>-<distro>-<series>.repo per
+# series, and one RPM-GPG-KEY-yasharf-<distro> per release. Nothing is removed.
 #
 # Publish every RPM of a Build run by hand:
 #   gh workflow run Publish -f run_id=<Build run id>
@@ -24,11 +23,11 @@ permissions:
   actions: read
   contents: read
 
-# gh-pages is one branch: two publishes must not interleave.
+# One publish at a time, because each one writes to gh-pages.
 concurrency: publish
 
 jobs:
-  # No marker from Verify means nothing verified.
+  # Without a marker from Verify, nothing passed.
   resolve:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-26.04
@@ -89,7 +88,7 @@ jobs:
         with:
           path: src
 
-      # gh-pages is a store, not a build output: start from what is there.
+      # Start from the current gh-pages, which holds every published build.
       - name: Check out the published repository
         env:
           GH_TOKEN: ${{ github.token }}
@@ -98,8 +97,8 @@ jobs:
           if git ls-remote --exit-code --heads "$url" gh-pages >/dev/null; then
             git clone -q --branch gh-pages --single-branch "$url" site
           else
-            # A clone, not git init, so the branch has the repository's own
-            # object format.
+            # Clone instead of git init, so the new branch uses the
+            # repository's object format.
             git clone -q --depth 1 "$url" site
             git -C site checkout -q --orphan gh-pages
             git -C site rm -rfq .
@@ -133,8 +132,8 @@ jobs:
             done
           done
 
-      # One distribution at a time, each committed on its own. A failure resets
-      # the checkout to before that distribution and moves on.
+      # One release at a time, each in its own commit. A failure resets the
+      # checkout to before that release and moves on.
       - name: Add the RPMs, sign, and install from the result
         id: add
         env:
@@ -190,8 +189,8 @@ jobs:
           echo "not published:${{ steps.add.outputs.failed }}"
           exit 1
 
-  # The same install as the pre-upload check, but against the real address, so
-  # it also covers whether Pages accepted and is serving the upload.
+  # Repeat the pre-upload install against the live site. This also checks
+  # that Pages serves the upload.
   smoke:
     needs: publish
     if: always() && needs.publish.outputs.pushed == 'true' && needs.publish.outputs.smoke != '[]'
@@ -211,8 +210,8 @@ jobs:
           echo "url=https://${owner,,}.github.io/${GITHUB_REPOSITORY#*/}" >> "$GITHUB_OUTPUT"
           echo "pkg=$(jq -r .package policy.json)" >> "$GITHUB_OUTPUT"
 
-      # Pages takes a while to deploy. Waiting for repomd.xml to exist is not
-      # enough: the old one is still there and still valid.
+      # Pages deploys slowly, and the old repomd.xml stays valid meanwhile. Wait
+      # until the package list shows the new release.
       - name: Wait for Pages to serve the new release
         env:
           BASE: ${{ steps.site.outputs.url }}/${{ matrix.job.distro }}/${{ matrix.job.series }}/${{ matrix.job.arch }}
@@ -229,8 +228,8 @@ jobs:
                 *.xz)  unpack='xz -dc' ;;
                 *)     unpack='gzip -dcf' ;;
               esac
-              # Unpacked to a file, not piped into grep -q, which would close
-              # the pipe early and fail under pipefail.
+              # Unpack to a file. Piping into grep -q would close the pipe
+              # early and fail under pipefail.
               if [ -n "$href" ] &&
                  curl -fsS -o /tmp/primary "$BASE/$href" &&
                  $unpack /tmp/primary > /tmp/primary.xml &&
@@ -244,9 +243,9 @@ jobs:
           echo "the site never served $WANT"
           exit 1
 
-      # Retried, because a failure here rolls the release back: a slow deploy
-      # must not be mistaken for a broken package.
-      - name: A consumer can install from it
+      # Retry, because a failure here rolls the release back. A slow deploy
+      # must not look like a broken package.
+      - name: A user can install from it
         env:
           URL: ${{ steps.site.outputs.url }}
           PKG: ${{ steps.site.outputs.pkg }}
@@ -278,8 +277,8 @@ jobs:
           name: rollback-${{ matrix.job.distro }}-${{ matrix.job.series }}-${{ matrix.job.arch }}
           path: rollback
 
-  # Withdraw a distribution's release when the live site fails for it. Its
-  # commit is reverted, so the other distributions keep what they published.
+  # Withdraw a release that fails on the live site. Reverting only its commit
+  # keeps what the other releases published.
   rollback:
     needs: [publish, smoke]
     if: always() && needs.publish.outputs.pushed == 'true' && needs.smoke.result == 'failure'

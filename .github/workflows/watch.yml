@@ -1,7 +1,6 @@
 name: Watch
-# Finds the Postfix builds policy.json calls for that are not published yet, and
-# hands them to Build. Also reports when Amazon Linux's release dates call for a
-# change to policy.json.
+# Finds the builds policy.json calls for that aren't published yet, and hands
+# them to Build.
 
 on:
   schedule:
@@ -18,10 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Amazon Linux release dates
-        run: ./build/policy-check.sh | tee -a "$GITHUB_STEP_SUMMARY"
-
-      # A manual run during a build would build the same release twice.
+      # Skip while a Build runs, so a manual run doesn't build a release twice.
       - name: Skip if a Build is already running
         id: inflight
         env:
@@ -52,8 +48,8 @@ jobs:
           n=$(jq length candidates.json)
           echo "found=$([ "$n" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
-      # Build triggers on this workflow completing: a GITHUB_TOKEN run cannot
-      # dispatch another workflow directly.
+      # Build starts when this workflow completes. A run with GITHUB_TOKEN
+      # can't start another workflow directly.
       - uses: actions/upload-artifact@v7
         if: steps.scan.outputs.found == 'true'
         with:

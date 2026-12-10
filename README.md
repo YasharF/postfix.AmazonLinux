@@ -1,12 +1,17 @@
 # Postfix for Amazon Linux
 
-Current Postfix releases as signed RPMs for Amazon Linux 2023 and Amazon Linux 2027, for `x86_64` and `aarch64`, published as `dnf` repositories.
+Current Postfix releases as signed RPMs for Amazon Linux 2023 and Amazon Linux 2027, for `x86_64` and `aarch64`.
 
-Amazon Linux ships an older Postfix and moves it slowly: AL2023 has 3.7.2, and the AL2027 preview has 3.10.10 while Postfix's 3.10 series is further along. This project builds each Postfix release from the Postfix release tarball and Fedora's RPM spec, usually within a day of release.
+These builds are for servers that want the latest features and bug fixes from the Postfix project. A Linux distribution usually freezes Postfix at one version for its whole life, and backports security fixes but few other bug fixes. On Amazon Linux:
+
+- AL2027 ships Postfix 3.10, behind the [latest stable Postfix release](http://ftp.porcupine.org/mirrors/postfix-release/index.html#stable).
+- AL2023 ships Postfix 3.7, which reached end of life in March 2026.
+
+These repositories build each new Postfix release from the Postfix source and Fedora's RPM spec, usually within a day of its release.
 
 ## Install
 
-Pick your Amazon Linux release and a Postfix release series, add that repository, then install or upgrade:
+Add the repository for your Amazon Linux release and Postfix series, then install or upgrade:
 
 ```sh
 # Amazon Linux 2027, Postfix 3.11
@@ -20,50 +25,37 @@ curl -fsSLo /etc/yum.repos.d/postfix-al2023-3.11.repo https://yasharf.github.io/
 dnf upgrade postfix    # or: dnf install postfix
 ```
 
-This replaces Amazon Linux's own Postfix in place. There's nothing to uninstall first. The repository sets `priority=5`, because Amazon Linux's own repository is priority 10 and `dnf` compares priority before version.
-
-The first `dnf` command asks you to accept the signing key.
-
 ## Signing
 
-| Release | Key | Packages checked (`gpgcheck`) | Repository metadata checked (`repo_gpgcheck`) |
-|---|---|---|---|
-| AL2023 | [`RPM-GPG-KEY-yasharf-al2023`](https://yasharf.github.io/postfix.AmazonLinux/RPM-GPG-KEY-yasharf-al2023), RSA-4096, fingerprint `777625EB8DD729DED69AFAE51AC59EAA21B89A3C` | yes | yes |
-| AL2027 | [`RPM-GPG-KEY-yasharf-al2027`](https://yasharf.github.io/postfix.AmazonLinux/RPM-GPG-KEY-yasharf-al2027), post-quantum ML-DSA-65+Ed25519 (OpenPGP v6), fingerprint `18EF05EE60126EF5154EEB2A59884431DEF6A20C9A3F94B98F95A0BBA7FC2ACD` | yes | not yet |
+| Release | Key                                                                                                                                                                                                                                   |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AL2023  | [`RPM-GPG-KEY-yasharf-al2023`](https://yasharf.github.io/postfix.AmazonLinux/RPM-GPG-KEY-yasharf-al2023), RSA-4096, fingerprint `777625EB8DD729DED69AFAE51AC59EAA21B89A3C`                                                            |
+| AL2027  | [`RPM-GPG-KEY-yasharf-al2027`](https://yasharf.github.io/postfix.AmazonLinux/RPM-GPG-KEY-yasharf-al2027), post-quantum ML-DSA-65+Ed25519 (OpenPGP v6), fingerprint `18EF05EE60126EF5154EEB2A59884431DEF6A20C9A3F94B98F95A0BBA7FC2ACD` |
 
-AL2027's `rpm` and `dnf` check post-quantum package signatures. Its `dnf` can't yet check a post-quantum signature on the repository metadata ([librepo#433](https://github.com/rpm-software-management/librepo/issues/433)), so the AL2027 `.repo` files set `repo_gpgcheck=0` for now. The metadata is signed anyway, so turning the check on later needs no change here beyond the `.repo` files (workaround [`al2027-repo-gpgcheck-off`](WORKAROUNDS.md#al2027-repo-gpgcheck-off)).
-
-AL2023's `rpm` can't check anything newer than RSA, so AL2023 keeps an RSA key.
-
-To check a downloaded RPM by hand:
-
-```sh
-rpm --import https://yasharf.github.io/postfix.AmazonLinux/RPM-GPG-KEY-yasharf-al2027
-rpm -K postfix-*.rpm    # want: digests signatures OK
-```
+**Temporary:** a bug in librepo ([librepo#433](https://github.com/rpm-software-management/librepo/issues/433)) stops `dnf` from checking post-quantum signatures on repository metadata. Until it's fixed, the `.repo` files don't ask `dnf` to check the metadata signature. `dnf` still checks every package's signature.
 
 ## Optional packages
 
-Postfix's lookup-table backends ship as separate packages. All of them are built here:
+Each lookup table type is a separate package:
 
-| Package | For |
-| --- | --- |
-| `postfix-ldap` | LDAP lookup tables |
-| `postfix-mysql` | MySQL / MariaDB lookup tables |
-| `postfix-pgsql` | PostgreSQL lookup tables |
-| `postfix-sqlite` | SQLite lookup tables |
-| `postfix-lmdb` | LMDB lookup tables |
-| `postfix-cdb` | CDB lookup tables |
-| `postfix-pcre` | PCRE lookup tables |
+| Package                | For                                |
+| ---------------------- | ---------------------------------- |
+| `postfix-ldap`         | LDAP lookup tables                 |
+| `postfix-mysql`        | MySQL / MariaDB lookup tables      |
+| `postfix-pgsql`        | PostgreSQL lookup tables           |
+| `postfix-sqlite`       | SQLite lookup tables               |
+| `postfix-lmdb`         | LMDB lookup tables                 |
+| `postfix-cdb`          | CDB lookup tables                  |
+| `postfix-pcre`         | PCRE lookup tables                 |
 | `postfix-perl-scripts` | The `pflogsumm` and `qshape` tools |
 
-**AL2027 builds have no Berkeley DB, so no `hash:` or `btree:` tables.** Amazon builds its own AL2027 Postfix the same way, because AL2027 carries Berkeley DB only in SPAL. LMDB is the default table type instead (`default_database_type = lmdb`), and `postfix-lmdb` is installed with `postfix`. Move `hash:` and `btree:` tables to `lmdb:` before moving to AL2027. On AL2023 you can do that now by installing `postfix-lmdb`.
+**AL2027 builds have no Berkeley DB, so no `hash:` or `btree:` tables.** The default table type is `lmdb`, and `postfix-lmdb` is installed with `postfix`. Move your `hash:` and `btree:` tables to `lmdb:` before moving to AL2027. On AL2023, install `postfix-lmdb` to do that now.
 
 ## Choosing a version
 
-There's one repository per Postfix release series (3.10, 3.11, 3.12, 4.0), which is what Postfix itself calls a major release. The 3.11 repository serves every 3.11 release, so `dnf upgrade` takes you from 3.11.7 to 3.11.8, and never to 3.12.
+There's one repository per Postfix series: 3.10, 3.11, 3.12, and so on. `dnf upgrade` moves you within your series, for example from 3.11.7 to 3.11.8, but never to 3.12.
 
-Moving to a new series is something you do deliberately, by swapping the `.repo` file:
+To move to a new series, read its [release notes](https://www.postfix.org/announcements.html), then swap the `.repo` file:
 
 ```sh
 rm /etc/yum.repos.d/postfix-al2027-3.11.repo
@@ -71,105 +63,40 @@ curl -fsSLo /etc/yum.repos.d/postfix-al2027-3.12.repo https://yasharf.github.io/
 dnf upgrade postfix
 ```
 
-Read the [release notes](https://www.postfix.org/announcements.html) for the new series first. If you leave both `.repo` files in place, `dnf` takes the newest package either offers, which puts you on the newer series.
+Older builds stay installable. `dnf list --showduplicates postfix` lists them, and `dnf install postfix-3.11.8-2.amzn2027` installs one.
 
-To stay on one exact build:
+## What's built
 
-```sh
-dnf install python3-dnf-plugin-versionlock
-dnf versionlock add --raw 'postfix-3.11.8-*'
-```
+- The two newest Postfix series that are still maintained.
+- Every new release in those series, usually within a day.
+- AL2023 and AL2027, for `x86_64` and `aarch64`. When a newer Amazon Linux comes out, the previous one keeps getting builds for at least a year.
 
-Published builds stay available: `dnf list --showduplicates postfix` lists them, and `dnf install postfix-3.11.8-2.amzn2027` installs one.
+A series stops getting builds when a newer series replaces it, or when Postfix stops maintaining it. Plan to move to a new series within a few months of its release. Once a series stops getting builds, its packages may later be removed.
 
-## Build policy
-
-| What | Policy |
-|---|---|
-| Amazon Linux releases | The newest release, once Amazon releases it. The release before it keeps being built for at least a year after that. |
-| Postfix series | The newest two series, unless a series reaches end of life first. |
-| Builds per series | Only the newest release of each series, at the newest RPM release. Older releases are not rebuilt. |
-| End of life | A series leaves the policy when Postfix stops maintaining it, whatever any distribution does. |
-| Removal | Nothing is removed automatically. An operator may remove a series that's no longer built. |
-
-When a new Postfix series comes out, move to it within months: the oldest series then leaves the policy.
-
-## How it works
+## How it's built
 
 Four GitHub Actions workflows run in a chain:
 
-| Workflow | Does |
-|---|---|
-| `watch.yml` | Daily. Works out what `policy.json` calls for that isn't published yet, and reports when Amazon Linux's release dates call for a policy change. |
-| `build.yml` | Builds each release in a container of each Amazon Linux release, for both architectures. |
-| `verify.yml` | Installs the RPMs in a clean container and runs mail through them: SMTP, STARTTLS, the `sendmail` command, every lookup backend, and an in-place upgrade from the distribution's own Postfix. |
-| `publish.yml` | Signs the RPMs and the metadata, installs from the assembled repository before uploading, uploads, and installs again from the live site. If that fails, the distribution's upload is reverted and the next `watch.yml` run rebuilds it. |
+| Workflow      | What it does                                                                                                                                                                                                                       |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `watch.yml`   | Runs daily and looks for new Postfix releases in the series being built                                                                                                                                                            |
+| `build.yml`   | Builds each release for each Amazon Linux release and architecture, in an Amazon Linux container                                                                                                                                   |
+| `verify.yml`  | Installs the packages in a clean container and sends mail through them: SMTP, STARTTLS, the `sendmail` command, every lookup table type, and an upgrade from Amazon Linux's own Postfix                                            |
+| `publish.yml` | Signs the packages and the repository metadata, then installs from the new repository before and after uploading it. If the install after the upload fails, the upload is undone, and the next Watch run builds the release again. |
 
-Dependabot proposes updates to the actions the workflows use. The container images and runner labels are in `policy.json`.
+A release is published only after it passes on every architecture.
 
-A failure for one Amazon Linux release, Postfix series or architecture doesn't stop the others. A release is published only when it verified on every architecture it was built for.
+Source tarballs come from `ftp.porcupine.org`, and each is checked against the Postfix release signing key ([`build/postfix-release-key.asc`](build/postfix-release-key.asc)). The spec comes from the newest Fedora branch that has the series.
 
-Source tarballs come from `ftp.porcupine.org`, the Postfix release origin, and are checked against the Postfix release signing key ([`build/postfix-release-key.asc`](build/postfix-release-key.asc)). The spec comes from the newest Fedora branch that carries the series.
+### Changes to Fedora's spec
 
-### policy.json
-
-Edited by hand. Watch reads it every day.
-
-| Field | Meaning |
-|---|---|
-| `series_count` | How many of the newest Postfix series to build |
-| `oldest_series` | Never build a series older than this |
-| `exclude_series` | Series not to build, such as one that reached end of life |
-| `distros.<name>.build` | `false` stops building for that Amazon Linux release; what's published stays |
-| `distros.<name>.image` | Container image to build and test in |
-| `distros.<name>.eol_cycle` | The release's name at [endoflife.date](https://endoflife.date/amazon-linux), for the release dates Watch reports |
-| `distros.<name>.signer` | `gpg` (classic key) or `sq` (post-quantum key) |
-| `distros.<name>.repo_gpgcheck` | Whether the `.repo` files ask `dnf` to check the metadata signature |
-| `runners` | The GitHub runner for each architecture |
-
-### Changes to the upstream spec
-
-The Fedora spec is used unedited. Every difference is a build option:
-
-| Release | Build options | Why |
-|---|---|---|
-| AL2023 | `--define "rhel 9"` | Picks the spec's RHEL 9 branch: no NIS, since AL2023 has no `libnsl2` |
-| AL2023 | `--follower` rewritten to `--slave` in the scriptlets, only if `alternatives` doesn't know `--follower` | AL2023's `alternatives` predates the new name; without this the package installs without `sendmail` |
-| AL2027 | `--define "rhel 10"` | Picks the spec's RHEL 10 branch: no NIS and no Berkeley DB, since AL2027 has `libnsl2` and `libdb` only in SPAL |
-| both | `Version` and `Release` set to the build's | When a Postfix release is newer than the one Fedora has packaged |
-
-The `--follower` rewrite is a workaround. [WORKAROUNDS.md](WORKAROUNDS.md) lists every workaround, where it's marked in the code, and when and how to remove it.
-
-## Running it
-
-### Signing keys
-
-Each Amazon Linux release has its own key. Publish refuses to publish a release unsigned, and checks the secret key against the public key committed here before using it.
-
-| Secret | Holds |
-|---|---|
-| `AL2023_SIGNING_KEY` | ASCII-armored RSA secret key, for gpg |
-| `AL2023_SIGNING_PASSPHRASE` | Its passphrase |
-| `AL2027_SIGNING_KEY` | ASCII-armored ML-DSA-65+Ed25519 secret key, for sq |
-| `AL2027_SIGNING_PASSPHRASE` | Its passphrase |
-
-The keys are made by hand: with gpg for AL2023, and with `sq` for AL2027, since gpg can't make post-quantum keys. [`build/fetch-sq.sh`](build/fetch-sq.sh) fetches an `sq` that runs on AL2027, Fedora, and Ubuntu with OpenSSL 3.5.
-
-AL2027 has no package that makes post-quantum signatures, so signing uses `sq` from Fedora 44's `sequoia-sq` package, fetched from Fedora's build system and pinned by its SHA-256 in [`build/fetch-sq.sh`](build/fetch-sq.sh). It's unpacked, not installed. This is workaround [`sq-from-fedora`](WORKAROUNDS.md#sq-from-fedora), which says how to swap in AL2027's own `sq` once it has one.
-
-### GitHub Pages
-
-Serve the `gh-pages` branch, from `/`. The first Publish run creates the branch.
-
-### Build locally
-
-```sh
-docker run --rm -v "$PWD:/w" -w /w public.ecr.aws/amazonlinux/amazonlinux:2027 \
-  ./build/build.sh 3.11.8 2 rawhide
-```
-
-The arguments are the Postfix version, the RPM release, and the Fedora branch to take the spec from. RPMs land in `out/RPMS`. To build directly on an AL2027 host rather than in a container, set `POSTFIX_BUILD_WORK` to a directory outside `/var/tmp`, which AL2027 mounts `noexec`.
+| Release | Change                                                          | Why                                                                                                                                |
+| ------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| AL2023  | `--define "rhel 9"`                                             | Uses the spec's RHEL 9 settings, which leave out NIS. AL2023 has no `libnsl2`.                                                     |
+| AL2023  | `--follower` changed to `--slave` in the spec's install scripts | AL2023's `alternatives` only knows the older name. Without the change, `sendmail` isn't set up. This is the only edit to the spec. |
+| AL2027  | `--define "rhel 10"`                                            | Uses the spec's RHEL 10 settings, which leave out NIS and Berkeley DB. AL2027 has `libnsl2` and `libdb` only in SPAL.              |
+| Both    | `Version` and `Release` set to the build's                      | Builds Postfix releases that Fedora hasn't packaged yet                                                                            |
 
 ## License
 
-[LICENSE](LICENSE) covers this repository's own content, under the MIT license. It doesn't cover Postfix. No Postfix source is included here, and the RPMs are Postfix's own software, each carrying its own `LICENSE` and `TLS_LICENSE`.
+[LICENSE](LICENSE) covers this repository's own files, under the MIT license. It doesn't cover Postfix. No Postfix source is in this repository, and each RPM carries Postfix's own `LICENSE` and `TLS_LICENSE`.

@@ -33,8 +33,8 @@ with smtplib.SMTP(a.host, a.port, timeout=30) as s:
         if not s.has_extn("starttls"):
             print("smtpd did not advertise STARTTLS", file=sys.stderr)
             sys.exit(1)
-        # The cert %post generates is self-signed. This checks that the
-        # handshake completes, not that a CA trusts the cert.
+        # %post makes a self-signed certificate. This checks that the TLS
+        # handshake completes, not that the certificate is trusted.
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE

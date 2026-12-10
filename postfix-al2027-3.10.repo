@@ -1,0 +1,14 @@
+# Postfix 3.10 for Amazon Linux 2027: https://yasharf.github.io/postfix.AmazonLinux/
+# dnf upgrade stays within 3.10.
+[postfix-al2027-3.10]
+name=Postfix 3.10 for Amazon Linux 2027 (unofficial rebuild)
+baseurl=https://yasharf.github.io/postfix.AmazonLinux/al2027/3.10/$basearch/
+enabled=1
+gpgcheck=1
+# AL2027's dnf can't check the metadata signature yet (librepo#433).
+# On AL2023, set this to 1 to check it.
+repo_gpgcheck=0
+gpgkey=https://yasharf.github.io/postfix.AmazonLinux/RPM-GPG-KEY-yasharf-al2027
+metadata_expire=6h
+# Amazon Linux's own repository has priority 10. The lower number wins.
+priority=5

@@ -93,10 +93,13 @@ def bare_lf(a):
 def pregreet(a):
     s = Session(a.host, a.port, a.source)
     # Talk before the greeting ends. postscreen sends the first line of a
-    # multi-line greeting, then waits to see whether the client talks.
+    # multi-line greeting, then waits to see whether the client talks. Once
+    # it has, its dummy engine may answer the EHLO without ending the
+    # greeting, so the first reply can hold both.
     s.send(b"EHLO probe.example.com\r\n")
-    s.reply()
-    s.reply()
+    code, _ = s.reply()
+    if code == 220:
+        s.reply()
     s.command("MAIL FROM:<verify@example.com>")
     code, _ = s.command("RCPT TO:<%s>" % a.to)
     if code is None:
